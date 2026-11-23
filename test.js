@@ -482,14 +482,32 @@ async function runTests() {
       options: ['Franco', 'Daniela', 'Los dos juntos']
     }, u1.token);
     assert.ok(roulCreate.id);
+    assert.ok(roulCreate.roulette);
+    assert.equal(roulCreate.roulette.options.length, 3);
 
     const roulUpdate = await req(`/api/roulettes/${roulCreate.id}`, 'PUT', {
       name: '¿Quién lava hoy?',
-      options: ['Franco', 'Daniela', 'Piedra papel o tijera', 'Turnarse']
+      options: ['Franco, con música', 'Daniela', 'Piedra papel o tijera', 'Turnarse']
     }, u1.token);
     assert.equal(roulUpdate.ok, true);
     assert.equal(roulUpdate.roulette.name, '¿Quién lava hoy?');
     assert.equal(roulUpdate.roulette.options.length, 4);
+    assert.equal(roulUpdate.roulette.options[0], 'Franco, con música');
+
+    // Validación: no permitir guardar con menos de 2 opciones o nombre vacío
+    const badRoulOpts = await fetch(`${baseUrl}/api/roulettes/${roulCreate.id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${u1.token}` },
+      body: JSON.stringify({ name: '¿Quién lava hoy?', options: ['Solo una'] })
+    });
+    assert.equal(badRoulOpts.status, 400);
+
+    const badRoulName = await fetch(`${baseUrl}/api/roulettes/${roulCreate.id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${u1.token}` },
+      body: JSON.stringify({ name: '   ', options: ['A', 'B'] })
+    });
+    assert.equal(badRoulName.status, 400);
 
     const { roulettes: roulettesAfterAdd } = await req('/api/roulettes', 'GET', null, u1.token);
     assert.equal(roulettesAfterAdd.length, initialCount + 1);
@@ -497,8 +515,15 @@ async function runTests() {
     assert.ok(foundRoul);
     assert.equal(foundRoul.name, '¿Quién lava hoy?');
     assert.equal(foundRoul.options.length, 4);
+    assert.equal(foundRoul.options[0], 'Franco, con música');
 
     await req(`/api/roulettes/${roulCreate.id}`, 'DELETE', null, u1.token);
+    const delMissing = await fetch(`${baseUrl}/api/roulettes/${roulCreate.id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${u1.token}` }
+    });
+    assert.equal(delMissing.status, 404);
+
     const { roulettes: roulettesAfterDel } = await req('/api/roulettes', 'GET', null, u1.token);
     assert.equal(roulettesAfterDel.length, initialCount);
 
@@ -634,6 +659,38 @@ async function runTests() {
     } finally {
       global.fetch = origFetch;
     }
+
+    // 17. Logo oficial, Manifiesto PWA y Exportación para App Android
+    const logoRes = await fetch(`${baseUrl}/assets/hifa-logo.jpg`);
+    assert.equal(logoRes.status, 200);
+    assert.equal(logoRes.headers.get('content-type'), 'image/jpeg');
+
+    const manifestRes = await fetch(`${baseUrl}/manifest.webmanifest`);
+    assert.equal(manifestRes.status, 200);
+    assert.ok((manifestRes.headers.get('content-type') || '').includes('application/manifest+json'));
+    const manifestJson = await manifestRes.json();
+    assert.equal(manifestJson.icons?.[0]?.src, '/assets/hifa-logo.jpg');
+
+    const mobileSpec = await req('/api/v1/mobile/manifest', 'GET');
+    assert.equal(mobileSpec.ok, true);
+    assert.equal(mobileSpec.backend.productionUrl, 'https://hifa-proyecto.vercel.app/');
+    assert.equal(mobileSpec.backend.apiBaseUrl, 'https://hifa-proyecto.vercel.app/api/v1');
+    assert.equal(mobileSpec.app.logoUrl, 'https://hifa-proyecto.vercel.app/assets/hifa-logo.jpg');
+
+    const adminAndroidExport = await req('/api/admin/android-export', 'GET', null, adminLogin.token);
+    assert.equal(adminAndroidExport.ok, true);
+    assert.equal(adminAndroidExport.productionUrl, 'https://hifa-proyecto.vercel.app/');
+    assert.ok(adminAndroidExport.json?.modules?.roulettes?.length > 0 || adminAndroidExport.json?.modules?.notebooksRoulettesPlansCycle?.length > 0);
+    assert.ok(adminAndroidExport.markdown.includes('https://hifa-proyecto.vercel.app/'));
+
+    const forbiddenExport = await fetch(`${baseUrl}/api/admin/android-export`, {
+      headers: { Authorization: `Bearer ${u1.token}` }
+    });
+    assert.equal(forbiddenExport.status, 403);
+
+    assert.ok(fs.existsSync(path.join(__dirname, 'docs/android-export/hifa-logo.jpg')));
+    assert.ok(fs.existsSync(path.join(__dirname, 'docs/android-export/hifa-android-export.json')));
+    assert.ok(fs.existsSync(path.join(__dirname, 'docs/android-export/ANDROID_INTEGRATION_GUIDE.md')));
 
     console.log('✓ Todos los tests de Fase 1, Fase 2, Herramientas, Vercel Serverless, Backups y SpiderWebAPI pasaron correctamente.');
   } finally {

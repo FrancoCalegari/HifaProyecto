@@ -389,6 +389,32 @@ function renderAdminDashboard(container, data) {
 
       ${renderAiConfigCard(config)}
 
+      <!-- Exportación de Información para App Android -->
+      <section class="card" style="border-left: 4px solid #10b981;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:1rem;">
+          <div style="display:flex; align-items:center; gap:0.85rem;">
+            <img src="/assets/hifa-logo.jpg" alt="Logo Hifa Android" class="app-logo" style="width:48px; height:48px; border-radius:12px;">
+            <div>
+              <h2 style="margin:0;"><i class="fa-brands fa-android" style="color:#10b981;"></i> Exportar Información para App Android</h2>
+              <p class="text-muted" style="margin:0.2rem 0 0 0;">
+                URL de Producción configurada: <code>https://hifa-proyecto.vercel.app/</code> · API Móvil: <code>/api/v1</code>
+              </p>
+            </div>
+          </div>
+          <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
+            <button type="button" class="btn btn-sm btn-primary" id="btn-export-android-json">
+              <i class="fa-solid fa-file-code"></i> Descargar JSON
+            </button>
+            <button type="button" class="btn btn-sm" id="btn-export-android-md">
+              <i class="fa-solid fa-file-lines"></i> Descargar Guía (.md)
+            </button>
+            <a class="btn btn-sm" href="/assets/hifa-logo.jpg" download="hifa-logo.jpg">
+              <i class="fa-solid fa-image"></i> Descargar Logo
+            </a>
+          </div>
+        </div>
+      </section>
+
       <!-- Respaldos Locales (Backups de Seguridad) -->
       <section class="card">
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.75rem;">
@@ -798,6 +824,38 @@ function renderAdminDashboard(container, data) {
       state.config = res.config;
       showStatus('Configuración de Inteligencia Artificial guardada correctamente.');
       await renderAdminView();
+    } catch (err) {
+      showStatus(err.message, true);
+    }
+  });
+
+  const downloadTextFile = (filename, content, mimeType) => {
+    const blob = new Blob([content], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  document.getElementById('btn-export-android-json')?.addEventListener('click', async () => {
+    try {
+      const res = await api('/api/admin/android-export');
+      downloadTextFile('hifa-android-export.json', JSON.stringify(res.json, null, 2) + '\n', 'application/json');
+      showStatus('Archivo hifa-android-export.json descargado.');
+    } catch (err) {
+      showStatus(err.message, true);
+    }
+  });
+
+  document.getElementById('btn-export-android-md')?.addEventListener('click', async () => {
+    try {
+      const res = await api('/api/admin/android-export');
+      downloadTextFile('ANDROID_INTEGRATION_GUIDE.md', res.markdown, 'text/markdown');
+      showStatus('Guía ANDROID_INTEGRATION_GUIDE.md descargada.');
     } catch (err) {
       showStatus(err.message, true);
     }

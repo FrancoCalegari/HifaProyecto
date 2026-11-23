@@ -1,8 +1,14 @@
 const { getAuthUser } = require('../lib/auth');
+const { buildAndroidExportPayload } = require('../lib/android-export');
 
 module.exports = async function handle(c) {
   const { req, res, apiPath, urlObj, ctx, db, send } = c;
   const { getConfig, updateConfig, spiderSqlQuery, spiderListDatabases } = ctx;
+
+  if (apiPath === '/api/mobile/manifest' && req.method === 'GET') {
+    const spec = buildAndroidExportPayload();
+    return send(200, { ok: true, ...spec });
+  }
 
   if (apiPath === '/api/setup' && req.method === 'GET') {
     const cfg = getConfig();

@@ -1,0 +1,17 @@
+{
+  "name": "Hifa Parejas",
+  "short_name": "Hifa",
+  "description": "Espacio privado compartido en pareja: economía, planes con IA, ruleta, metas y recuerdos.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#131118",
+  "theme_color": "#0b6aa8",
+  "icons": [
+    {
+      "src": "/assets/hifa-logo.jpg",
+      "sizes": "512x512",
+      "type": "image/jpeg",
+      "purpose": "any"
+    }
+  ]
+}

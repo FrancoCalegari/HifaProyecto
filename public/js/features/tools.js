@@ -1,7 +1,7 @@
 import { api } from '../core/api.js';
 import { escapeHtml } from '../core/utils.js';
 
-/* ================= HERRAMIENTAS: RULETA Y PLANES SEMANALES + IA ================= */
+/* ================= HERRAMIENTAS: RULETA DE PAREJA ================= */
 
 const SLICE_COLORS = [
   '#f43f5e', // Rosa vivo
@@ -41,10 +41,38 @@ const PRESETS = [
 let currentWheelAngle = 0; // Ángulo actual en radianes
 let isSpinning = false;
 let animFrameId = null;
+let needleTimer = null;
 let activeRoulette = null;
 let cachedRoulettes = [];
 let soundEnabled = localStorage.getItem('hifa_roulette_sound') !== 'false';
 let audioCtx = null;
+
+// Estado temporal del modal de edición de opciones
+let editingOptions = [];
+let editingMode = 'edit'; // 'edit' | 'create'
+
+function stopSpinAnimation() {
+  if (animFrameId) {
+    cancelAnimationFrame(animFrameId);
+    animFrameId = null;
+  }
+  if (needleTimer) {
+    clearTimeout(needleTimer);
+    needleTimer = null;
+  }
+  isSpinning = false;
+  const canvas = document.getElementById('roulette-canvas');
+  const needle = document.getElementById('roulette-needle');
+  const spinBtn = document.getElementById('btn-center-spin');
+  const mainSpinBtn = document.getElementById('btn-main-spin');
+  if (canvas) canvas.classList.remove('is-spinning');
+  if (needle) needle.classList.remove('needle-flick');
+  if (spinBtn) spinBtn.disabled = false;
+  if (mainSpinBtn) {
+    mainSpinBtn.disabled = false;
+    mainSpinBtn.innerHTML = '<i class="fa-solid fa-dice"></i> ¡Girar Ruleta!';
+  }
+}
 
 // Efectos de sonido sintéticos nativos (Web Audio API)
 function getAudioContext() {
@@ -109,7 +137,7 @@ function drawWheel(canvas, options, angle) {
 
   const dpr = window.devicePixelRatio || 1;
   const size = 340;
-  if (canvas.width !== size * dpr) {
+  if (canvas.width !== size * dpr || canvas.height !== size * dpr) {
     canvas.width = size * dpr;
     canvas.height = size * dpr;
   }
@@ -131,6 +159,9 @@ function drawWheel(canvas, options, angle) {
   ctx.fillStyle = '#1e1b26';
   ctx.fill();
 
+  const fontSize = N > 18 ? 10 : N > 12 ? 11 : N > 8 ? 12 : 13;
+  const maxChars = N > 18 ? 11 : N > 12 ? 13 : 16;
+
   // 2. Dibujar cada sector / porción
   for (let i = 0; i < N; i++) {
     const startA = angle + i * Delta;
@@ -146,7 +177,7 @@ function drawWheel(canvas, options, angle) {
 
     // Borde blanco de separación
     ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 2;
+    ctx.lineWidth = N > 16 ? 1.5 : 2;
     ctx.stroke();
 
     // Texto de la opción
@@ -157,13 +188,13 @@ function drawWheel(canvas, options, angle) {
     ctx.textAlign = 'right';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 13px system-ui, -apple-system, sans-serif';
+    ctx.font = `bold ${fontSize}px system-ui, -apple-system, sans-serif`;
     ctx.shadowColor = 'rgba(0, 0, 0, 0.65)';
     ctx.shadowBlur = 4;
 
     const rawText = String(options[i] || '');
-    const displayText = rawText.length > 15 ? rawText.slice(0, 13) + '…' : rawText;
-    ctx.fillText(displayText, radius - 20, 0);
+    const displayText = rawText.length > maxChars ? rawText.slice(0, maxChars - 1) + '…' : rawText;
+    ctx.fillText(displayText, radius - 18, 0);
     ctx.restore();
   }
 
@@ -195,6 +226,30 @@ function drawWheel(canvas, options, angle) {
   ctx.restore();
 }
 
+function syncActiveRouletteHeaderAndList() {
+  const activeLabel = document.getElementById('active-roulette-label');
+  if (activeLabel && activeRoulette) {
+    const count = (activeRoulette.options || []).length;
+    activeLabel.innerHTML = `Activa: <strong>${escapeHtml(activeRoulette.name || 'Ruleta')}</strong> (${count} opciones)`;
+  }
+
+  document.querySelectorAll('#saved-roulettes-list [data-roulette-card]').forEach(card => {
+    const cardId = Number(card.dataset.rouletteCard);
+    const isActive = activeRoulette?.id === cardId;
+    card.classList.toggle('roulette-item-active', isActive);
+    const badgeSlot = card.querySelector('[data-active-badge]');
+    if (badgeSlot) {
+      badgeSlot.innerHTML = isActive
+        ? '<span class="badge badge-success" style="font-size:0.7rem;"><i class="fa-solid fa-bullseye"></i> En Pantalla</span>'
+        : '';
+    }
+    const loadBtn = card.querySelector('[data-load-btn]');
+    if (loadBtn) {
+      loadBtn.hidden = isActive;
+    }
+  });
+}
+
 // Animación física del giro y cálculo exacto del ganador
 function spinWheel(canvas, options, onFinish) {
   if (isSpinning || !options || options.length < 2) return;
@@ -220,7 +275,6 @@ function spinWheel(canvas, options, onFinish) {
   const winningOption = options[winningIndex];
 
   // 2. Calcular ángulo exacto para que el sector ganador quede centrado bajo el indicador superior (12 o'clock / 1.5*PI)
-  // Agregamos una ligera fluctuación orgánica (jitter) dentro del 65% central del sector
   const jitter = (Math.random() - 0.5) * (Delta * 0.65);
   const targetNorm = normalizeAngle(1.5 * Math.PI - (winningIndex + 0.5) * Delta + jitter);
   const currentNorm = normalizeAngle(currentWheelAngle);
@@ -228,12 +282,11 @@ function spinWheel(canvas, options, onFinish) {
   let diff = targetNorm - currentNorm;
   if (diff <= 0) diff += 2 * Math.PI;
 
-  // Giros completos (entre 6 y 8 vueltas completas)
   const extraSpins = (6 + Math.floor(Math.random() * 3)) * (2 * Math.PI);
   const totalAngleToSpin = extraSpins + diff;
   const startAngle = currentWheelAngle;
 
-  const duration = 3800; // 3.8 segundos de giro con desaceleración
+  const duration = 3800;
   const startTime = performance.now();
 
   const pegCount = Math.max(N, 16);
@@ -255,7 +308,11 @@ function spinWheel(canvas, options, onFinish) {
       playTickSound();
       if (needle) {
         needle.classList.add('needle-flick');
-        setTimeout(() => needle.classList.remove('needle-flick'), 70);
+        if (needleTimer) clearTimeout(needleTimer);
+        needleTimer = setTimeout(() => {
+          needle.classList.remove('needle-flick');
+          needleTimer = null;
+        }, 70);
       }
     }
 
@@ -264,6 +321,7 @@ function spinWheel(canvas, options, onFinish) {
     if (progress < 1) {
       animFrameId = requestAnimationFrame(frame);
     } else {
+      animFrameId = null;
       isSpinning = false;
       if (canvas) canvas.classList.remove('is-spinning');
       if (spinBtn) spinBtn.disabled = false;
@@ -330,27 +388,159 @@ function launchConfetti() {
   }
 }
 
+// Cierre por backdrop seguro incluso si hay un <select> abierto dentro del <dialog>
 function attachLightDismissFallback(dialog) {
   if (!dialog || 'closedBy' in HTMLDialogElement.prototype) return;
-  const outside = (e) => {
-    const r = dialog.getBoundingClientRect();
-    return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
-  };
-  let pressedOutside = false;
-  dialog.addEventListener('pointerdown', (e) => { pressedOutside = outside(e); });
-  dialog.addEventListener('pointerup', (e) => {
-    if (pressedOutside && outside(e)) dialog.close();
+  let startedOnBackdrop = false;
+  dialog.addEventListener('pointerdown', e => {
+    startedOnBackdrop = e.target === dialog;
   });
+  dialog.addEventListener('click', e => {
+    if (startedOnBackdrop && e.target === dialog) {
+      dialog.close();
+    }
+    startedOnBackdrop = false;
+  });
+}
+
+function getValidEditingOptions() {
+  return editingOptions.map(s => String(s ?? '').trim()).filter(Boolean);
+}
+
+function updateConfigValidationUi() {
+  const validOpts = getValidEditingOptions();
+  const nameVal = (document.getElementById('roul-config-name')?.value || '').trim();
+  const counterEl = document.getElementById('roul-config-validation');
+  const saveBtn = document.getElementById('btn-save-roulette-config');
+  const errEl = document.getElementById('roul-config-error');
+
+  if (errEl) {
+    errEl.style.display = 'none';
+    errEl.textContent = '';
+  }
+
+  const ok = Boolean(nameVal) && validOpts.length >= 2;
+  if (counterEl) {
+    counterEl.className = validOpts.length >= 2 ? 'text-muted' : 'text-danger';
+    counterEl.textContent =
+      validOpts.length >= 2
+        ? `${validOpts.length} opciones válidas (mínimo 2)`
+        : `Faltan opciones: ${validOpts.length}/2 mínimo requerido`;
+  }
+  if (saveBtn) {
+    saveBtn.disabled = !ok;
+  }
+}
+
+function renderEditingOptionsList() {
+  const listEl = document.getElementById('roul-options-editor-list');
+  if (!listEl) return;
+
+  if (editingOptions.length === 0) {
+    listEl.innerHTML = '<p class="text-muted" style="margin:0.25rem 0; font-size:0.85rem;">Sin opciones aún. Agrega al menos 2 opciones abajo.</p>';
+    updateConfigValidationUi();
+    return;
+  }
+
+  listEl.innerHTML = editingOptions
+    .map(
+      (opt, idx) => `
+      <div class="roulette-option-row">
+        <span class="roulette-option-idx">${idx + 1}.</span>
+        <input
+          type="text"
+          class="roul-opt-input"
+          data-opt-idx="${idx}"
+          value="${escapeHtml(opt)}"
+          placeholder="Texto de la opción"
+          aria-label="Opción ${idx + 1}"
+        >
+        <div class="roulette-option-controls">
+          <button type="button" class="btn btn-sm" data-action="move-roul-option" data-idx="${idx}" data-dir="-1" title="Subir" ${idx === 0 ? 'disabled' : ''}>
+            <i class="fa-solid fa-arrow-up"></i>
+          </button>
+          <button type="button" class="btn btn-sm" data-action="move-roul-option" data-idx="${idx}" data-dir="1" title="Bajar" ${idx === editingOptions.length - 1 ? 'disabled' : ''}>
+            <i class="fa-solid fa-arrow-down"></i>
+          </button>
+          <button type="button" class="btn btn-sm btn-danger" data-action="remove-roul-option" data-idx="${idx}" title="Quitar opción" aria-label="Quitar opción ${idx + 1}">
+            <i class="fa-solid fa-xmark"></i>
+          </button>
+        </div>
+      </div>`
+    )
+    .join('');
+
+  listEl.querySelectorAll('.roul-opt-input').forEach(input => {
+    input.addEventListener('input', () => {
+      const idx = Number(input.dataset.optIdx);
+      if (Number.isInteger(idx) && idx >= 0 && idx < editingOptions.length) {
+        editingOptions[idx] = input.value;
+        updateConfigValidationUi();
+      }
+    });
+    input.addEventListener('keydown', e => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        document.getElementById('roul-new-opt-input')?.focus();
+      }
+    });
+  });
+
+  updateConfigValidationUi();
+}
+
+function populateConfigDialogForTarget(target, mode = 'edit') {
+  editingMode = mode;
+  const titleEl = document.getElementById('roul-config-title');
+  const selectField = document.getElementById('roul-config-select-field');
+  const selectEl = document.getElementById('roul-config-select');
+  const idInput = document.getElementById('roul-config-id');
+  const nameInput = document.getElementById('roul-config-name');
+  const newOptInput = document.getElementById('roul-new-opt-input');
+  const bulkInput = document.getElementById('roul-bulk-textarea');
+  const bulkDetails = document.getElementById('roul-bulk-details');
+  const delBtn = document.getElementById('btn-delete-editing-roulette');
+  const saveBtn = document.getElementById('btn-save-roulette-config');
+
+  editingOptions = [...(target?.options || [])];
+
+  if (titleEl) {
+    titleEl.innerHTML =
+      mode === 'create'
+        ? '<i class="fa-solid fa-wand-magic-sparkles" style="color:var(--brand);"></i> Personalizar y Guardar Ruleta'
+        : '<i class="fa-solid fa-gear" style="color:var(--brand);"></i> Configurar Ruleta Guardada';
+  }
+  if (selectField) {
+    selectField.hidden = mode === 'create' || cachedRoulettes.length <= 1;
+  }
+  if (selectEl && target?.id) selectEl.value = String(target.id);
+  if (idInput) idInput.value = target?.id ? String(target.id) : '';
+  if (nameInput) nameInput.value = target?.name || '';
+  if (newOptInput) newOptInput.value = '';
+  if (bulkInput) bulkInput.value = editingOptions.join('\n');
+  if (bulkDetails) bulkDetails.open = false;
+  if (delBtn) delBtn.hidden = mode === 'create' || !target?.id;
+  if (saveBtn) {
+    saveBtn.innerHTML =
+      mode === 'create'
+        ? '<i class="fa-solid fa-floppy-disk"></i> Guardar como Mi Ruleta'
+        : '<i class="fa-solid fa-floppy-disk"></i> Guardar Cambios';
+  }
+
+  renderEditingOptionsList();
 }
 
 function openRouletteConfigDialog(rouletteId) {
   const dialog = document.getElementById('dialog-roulette-config');
   if (!dialog) return;
 
-  const selectEl = document.getElementById('roul-config-select');
-  const idInput = document.getElementById('roul-config-id');
-  const nameInput = document.getElementById('roul-config-name');
-  const optsInput = document.getElementById('roul-config-opts');
+  if (cachedRoulettes.length === 0) {
+    const base = activeRoulette || PRESETS[0];
+    populateConfigDialogForTarget(base, 'create');
+    dialog.returnValue = '';
+    dialog.showModal();
+    return;
+  }
 
   const target =
     cachedRoulettes.find(r => r.id === Number(rouletteId)) ||
@@ -358,30 +548,22 @@ function openRouletteConfigDialog(rouletteId) {
     cachedRoulettes[0];
 
   if (!target) return;
-  if (selectEl) selectEl.value = String(target.id);
-  if (idInput) idInput.value = String(target.id);
-  if (nameInput) nameInput.value = target.name || '';
-  if (optsInput) optsInput.value = (target.options || []).join(', ');
-
+  populateConfigDialogForTarget(target, 'edit');
   dialog.returnValue = '';
   dialog.showModal();
 }
 
 async function renderToolsTab(container, ctx) {
-  // Cancelar animación en curso si la hubiera
-  if (animFrameId) {
-    cancelAnimationFrame(animFrameId);
-    animFrameId = null;
-    isSpinning = false;
-  }
+  stopSpinAnimation();
 
   const { roulettes } = await api('/api/roulettes');
   cachedRoulettes = roulettes || [];
 
-  // Definir ruleta activa por defecto
-  if (!activeRoulette || !cachedRoulettes.some(r => r.id === activeRoulette.id)) {
-    activeRoulette = cachedRoulettes.length > 0 ? cachedRoulettes[0] : PRESETS[0];
-  }
+  // Sincronizar siempre activeRoulette contra los datos frescos del servidor
+  const matchedActive = activeRoulette?.id
+    ? cachedRoulettes.find(r => r.id === activeRoulette.id)
+    : null;
+  activeRoulette = matchedActive || (cachedRoulettes.length > 0 ? cachedRoulettes[0] : PRESETS[0]);
 
   const activeOpts = activeRoulette?.options || PRESETS[0].options;
 
@@ -392,7 +574,7 @@ async function renderToolsTab(container, ctx) {
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.75rem;">
           <div>
             <h2 style="margin:0;"><i class="fa-solid fa-dharmachakra" style="color:var(--brand);"></i> Ruleta de Pareja</h2>
-            <p class="text-muted" style="margin:0.2rem 0 0 0;">
+            <p id="active-roulette-label" class="text-muted" style="margin:0.2rem 0 0 0;">
               Activa: <strong>${escapeHtml(activeRoulette?.name || 'Ruleta')}</strong> (${activeOpts.length} opciones)
             </p>
           </div>
@@ -400,8 +582,8 @@ async function renderToolsTab(container, ctx) {
             <button type="button" class="btn btn-sm" data-action="toggle-sound">
               ${soundEnabled ? '<i class="fa-solid fa-volume-high"></i> Sonido' : '<i class="fa-solid fa-volume-xmark"></i> Silencio'}
             </button>
-            <button type="button" class="btn btn-sm" data-action="open-roulettes-config" ${cachedRoulettes.length === 0 ? 'disabled' : ''}>
-              <i class="fa-solid fa-gear"></i> Configurar Ruletas
+            <button type="button" class="btn btn-sm" data-action="open-roulettes-config">
+              <i class="fa-solid fa-gear"></i> ${cachedRoulettes.length === 0 ? 'Editar Opciones' : 'Configurar Ruletas'}
             </button>
           </div>
         </div>
@@ -447,27 +629,27 @@ async function renderToolsTab(container, ctx) {
 
         ${
           cachedRoulettes.length === 0
-            ? '<p class="text-muted" style="font-size:0.9rem;">No tienes ruletas personalizadas creadas aún. Puedes usar las plantillas rápidas de abajo o crear una nueva.</p>'
-            : `<div style="display:flex; flex-direction:column; gap:0.5rem; max-height:260px; overflow-y:auto; padding-right:0.25rem;">
+            ? '<p class="text-muted" style="font-size:0.9rem;">No tienes ruletas personalizadas creadas aún. Puedes editar la ruleta actual con "Editar Opciones", usar las plantillas rápidas o crear una nueva.</p>'
+            : `<div id="saved-roulettes-list" style="display:flex; flex-direction:column; gap:0.5rem; max-height:260px; overflow-y:auto; padding-right:0.25rem;">
                 ${cachedRoulettes
                   .map(r => {
                     const isActive = activeRoulette?.id === r.id;
                     return `
-                      <div class="stat-box ${isActive ? 'roulette-item-active' : ''}" style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; padding:0.55rem 0.75rem;">
+                      <div data-roulette-card="${r.id}" class="stat-box ${isActive ? 'roulette-item-active' : ''}" style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; padding:0.55rem 0.75rem;">
                         <div style="cursor:pointer; min-width:0; flex:1;" data-action="select-roulette" data-id="${r.id}">
                           <div style="display:flex; align-items:center; gap:0.4rem; flex-wrap:wrap;">
                             <strong>${escapeHtml(r.name)}</strong>
-                            ${isActive ? '<span class="badge badge-success" style="font-size:0.7rem;"><i class="fa-solid fa-bullseye"></i> En Pantalla</span>' : ''}
+                            <span data-active-badge>${
+                              isActive
+                                ? '<span class="badge badge-success" style="font-size:0.7rem;"><i class="fa-solid fa-bullseye"></i> En Pantalla</span>'
+                                : ''
+                            }</span>
                           </div>
                           <div class="text-muted" style="font-size:0.82rem; overflow-wrap:anywhere;">${r.options.map(escapeHtml).join(' · ')}</div>
                         </div>
                         <div style="display:flex; gap:0.35rem; align-items:center; flex-shrink:0;">
-                          ${
-                            !isActive
-                              ? `<button type="button" class="btn btn-sm" data-action="select-roulette" data-id="${r.id}" title="Cargar en la ruleta"><i class="fa-solid fa-arrows-rotate"></i> Cargar</button>`
-                              : ''
-                          }
-                          <button type="button" class="btn btn-sm" data-action="config-roulette" data-id="${r.id}" title="Configurar ruleta" aria-label="Configurar ${escapeHtml(r.name)}"><i class="fa-solid fa-gear"></i></button>
+                          <button type="button" class="btn btn-sm" data-load-btn data-action="select-roulette" data-id="${r.id}" title="Cargar en la ruleta" ${isActive ? 'hidden' : ''}><i class="fa-solid fa-arrows-rotate"></i> Cargar</button>
+                          <button type="button" class="btn btn-sm" data-action="config-roulette" data-id="${r.id}" title="Modificar opciones" aria-label="Configurar ${escapeHtml(r.name)}"><i class="fa-solid fa-gear"></i></button>
                           <button type="button" class="btn btn-sm btn-primary" data-action="spin-specific-roulette" data-id="${r.id}" title="Girar esta ruleta"><i class="fa-solid fa-dice"></i></button>
                           <button type="button" class="btn btn-sm btn-danger" data-action="delete-roulette" data-id="${r.id}" title="Eliminar ruleta"><i class="fa-solid fa-xmark"></i></button>
                         </div>
@@ -503,7 +685,7 @@ async function renderToolsTab(container, ctx) {
       </section>
     </div>
 
-    <!-- Modal nativo de configuración para ruletas guardadas -->
+    <!-- Modal nativo de configuración y edición visual de opciones -->
     <dialog id="dialog-roulette-config" aria-labelledby="roul-config-title" closedby="any">
       <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; margin-bottom:0.75rem;">
         <h2 id="roul-config-title" style="margin:0;"><i class="fa-solid fa-gear" style="color:var(--brand);"></i> Configurar Ruleta Guardada</h2>
@@ -511,29 +693,50 @@ async function renderToolsTab(container, ctx) {
       </div>
       <form id="form-config-roulette">
         <input type="hidden" id="roul-config-id" name="id">
-        ${
-          cachedRoulettes.length > 1
-            ? `<div class="field">
-                <label for="roul-config-select">Ruleta a editar</label>
-                <select id="roul-config-select">
-                  ${cachedRoulettes.map(r => `<option value="${r.id}">${escapeHtml(r.name)} (${r.options.length} opciones)</option>`).join('')}
-                </select>
-              </div>`
-            : ''
-        }
+        <div class="field" id="roul-config-select-field" ${cachedRoulettes.length <= 1 ? 'hidden' : ''}>
+          <label for="roul-config-select">Ruleta a editar</label>
+          <select id="roul-config-select">
+            ${cachedRoulettes.map(r => `<option value="${r.id}">${escapeHtml(r.name)} (${r.options.length} opciones)</option>`).join('')}
+          </select>
+        </div>
         <div class="field">
           <label for="roul-config-name">Nombre de la ruleta *</label>
           <input type="text" id="roul-config-name" name="name" required autofocus>
         </div>
+
         <div class="field">
-          <label for="roul-config-opts">Opciones (separadas por coma o una por línea, mínimo 2) *</label>
-          <textarea id="roul-config-opts" name="options" rows="4" required></textarea>
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.4rem;">
+            <label style="margin:0;">Opciones de la ruleta *</label>
+            <small id="roul-config-validation" class="text-muted"></small>
+          </div>
+          <div id="roul-options-editor-list" class="roulette-options-editor"></div>
+          <div class="roulette-add-option-bar">
+            <input type="text" id="roul-new-opt-input" placeholder="Escribir nueva opción y pulsar Agregar...">
+            <button type="button" class="btn btn-sm btn-primary" data-action="add-roul-option">
+              <i class="fa-solid fa-plus"></i> Agregar
+            </button>
+          </div>
         </div>
+
+        <details id="roul-bulk-details" class="roulette-bulk-details">
+          <summary><i class="fa-solid fa-list"></i> Pegar o editar varias opciones de golpe</summary>
+          <div style="margin-top:0.5rem; display:flex; flex-direction:column; gap:0.5rem;">
+            <textarea id="roul-bulk-textarea" rows="3" placeholder="Una opción por línea o separadas por coma"></textarea>
+            <div style="display:flex; justify-content:flex-end;">
+              <button type="button" class="btn btn-sm" data-action="apply-bulk-roul-options">
+                <i class="fa-solid fa-check"></i> Cargar estas opciones en la lista
+              </button>
+            </div>
+          </div>
+        </details>
+
+        <div id="roul-config-error" class="text-danger" style="display:none; font-size:0.88rem; margin-top:0.5rem;"></div>
+
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-top:1rem;">
-          <button type="button" class="btn btn-danger btn-sm" data-action="delete-editing-roulette"><i class="fa-solid fa-trash-can"></i> Eliminar Ruleta</button>
+          <button type="button" id="btn-delete-editing-roulette" class="btn btn-danger btn-sm" data-action="delete-editing-roulette"><i class="fa-solid fa-trash-can"></i> Eliminar Ruleta</button>
           <div style="display:flex; gap:0.5rem;">
             <button type="button" class="btn" data-action="close-roulette-config">Cancelar</button>
-            <button type="submit" class="btn btn-primary"><i class="fa-solid fa-floppy-disk"></i> Guardar Cambios</button>
+            <button type="submit" id="btn-save-roulette-config" class="btn btn-primary"><i class="fa-solid fa-floppy-disk"></i> Guardar Cambios</button>
           </div>
         </div>
       </form>
@@ -549,30 +752,50 @@ async function renderToolsTab(container, ctx) {
   const dialog = document.getElementById('dialog-roulette-config');
   attachLightDismissFallback(dialog);
 
+  document.getElementById('roul-config-name')?.addEventListener('input', () => {
+    updateConfigValidationUi();
+  });
+
+  document.getElementById('roul-new-opt-input')?.addEventListener('keydown', e => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      addPendingOptionFromInput();
+    }
+  });
+
   const selectEl = document.getElementById('roul-config-select');
   if (selectEl) {
     selectEl.addEventListener('change', () => {
       const chosen = cachedRoulettes.find(r => r.id === Number(selectEl.value));
       if (!chosen) return;
-      document.getElementById('roul-config-id').value = String(chosen.id);
-      document.getElementById('roul-config-name').value = chosen.name || '';
-      document.getElementById('roul-config-opts').value = (chosen.options || []).join(', ');
+      populateConfigDialogForTarget(chosen, 'edit');
     });
   }
+}
+
+function addPendingOptionFromInput() {
+  const input = document.getElementById('roul-new-opt-input');
+  if (!input) return;
+  const value = input.value.trim();
+  if (!value) {
+    input.focus();
+    return;
+  }
+  editingOptions.push(value);
+  input.value = '';
+  renderEditingOptionsList();
+  input.focus();
 }
 
 export default {
   id: 'tools',
   render: renderToolsTab,
   unmount: () => {
-    if (animFrameId) {
-      cancelAnimationFrame(animFrameId);
-      animFrameId = null;
-    }
-    isSpinning = false;
+    stopSpinAnimation();
   },
   actions: {
     'spin-active-roulette': (ctx) => {
+      if (isSpinning) return;
       const canvas = document.getElementById('roulette-canvas');
       const opts = activeRoulette?.options || PRESETS[0].options;
       if (canvas && opts.length >= 2) {
@@ -582,10 +805,13 @@ export default {
       }
     },
     'spin-specific-roulette': (ctx, el) => {
+      if (isSpinning) return;
       const id = Number(el.dataset.id);
       const target = cachedRoulettes.find(r => r.id === id);
-      if (!target) return;
+      if (!target || (target.options || []).length < 2) return;
+
       activeRoulette = target;
+      syncActiveRouletteHeaderAndList();
 
       const canvas = document.getElementById('roulette-canvas');
       if (canvas) {
@@ -598,17 +824,13 @@ export default {
     'select-roulette': async (ctx, el) => {
       const id = Number(el.dataset.id || el.closest('[data-id]')?.dataset.id);
       const target = cachedRoulettes.find(r => r.id === id);
-      if (target) {
-        activeRoulette = target;
-        await ctx.refresh();
-      }
+      if (!target) return;
+      stopSpinAnimation();
+      activeRoulette = target;
+      await ctx.refresh();
     },
-    'open-roulettes-config': (ctx) => {
-      if (cachedRoulettes.length === 0) {
-        ctx.showStatus('Primero crea o agrega una ruleta para poder configurarla.', true);
-        return;
-      }
-      openRouletteConfigDialog(activeRoulette?.id || cachedRoulettes[0].id);
+    'open-roulettes-config': () => {
+      openRouletteConfigDialog(activeRoulette?.id || cachedRoulettes[0]?.id);
     },
     'config-roulette': (_ctx, el) => {
       openRouletteConfigDialog(Number(el.dataset.id));
@@ -617,15 +839,54 @@ export default {
       const dialog = document.getElementById('dialog-roulette-config');
       if (dialog?.open) dialog.close();
     },
+    'add-roul-option': () => {
+      addPendingOptionFromInput();
+    },
+    'remove-roul-option': (_ctx, el) => {
+      const idx = Number(el.dataset.idx);
+      if (!Number.isInteger(idx) || idx < 0 || idx >= editingOptions.length) return;
+      editingOptions.splice(idx, 1);
+      renderEditingOptionsList();
+    },
+    'move-roul-option': (_ctx, el) => {
+      const idx = Number(el.dataset.idx);
+      const dir = Number(el.dataset.dir);
+      const nextIdx = idx + dir;
+      if (
+        !Number.isInteger(idx) ||
+        !Number.isInteger(nextIdx) ||
+        nextIdx < 0 ||
+        nextIdx >= editingOptions.length
+      ) {
+        return;
+      }
+      const [item] = editingOptions.splice(idx, 1);
+      editingOptions.splice(nextIdx, 0, item);
+      renderEditingOptionsList();
+    },
+    'apply-bulk-roul-options': () => {
+      const bulkEl = document.getElementById('roul-bulk-textarea');
+      if (!bulkEl) return;
+      const parsed = String(bulkEl.value || '')
+        .split(/[\n,]/)
+        .map(s => s.trim())
+        .filter(Boolean);
+      if (parsed.length === 0) return;
+      editingOptions = parsed;
+      renderEditingOptionsList();
+      const details = document.getElementById('roul-bulk-details');
+      if (details) details.open = false;
+    },
     'delete-editing-roulette': async (ctx) => {
       const id = Number(document.getElementById('roul-config-id')?.value);
       if (!id) return;
+      stopSpinAnimation();
       await api(`/api/roulettes/${id}`, { method: 'DELETE' });
       const dialog = document.getElementById('dialog-roulette-config');
       if (dialog?.open) dialog.close();
       if (activeRoulette?.id === id) activeRoulette = null;
       ctx.showStatus('Ruleta eliminada.');
-      ctx.refresh();
+      await ctx.refresh();
     },
     'apply-preset': (_ctx, el) => {
       const idx = Number(el.dataset.presetIdx);
@@ -649,39 +910,79 @@ export default {
     },
     'delete-roulette': async (ctx, el) => {
       const id = Number(el.dataset.id);
+      stopSpinAnimation();
       await api(`/api/roulettes/${id}`, { method: 'DELETE' });
       if (activeRoulette?.id === id) {
         activeRoulette = null;
       }
       ctx.showStatus('Ruleta eliminada.');
-      ctx.refresh();
+      await ctx.refresh();
     }
   },
   forms: {
     'form-new-roulette': async (ctx, data) => {
-      const res = await api('/api/roulettes', { method: 'POST', body: data });
-      const rawOpts = String(data.options || '').split(/[\n,]/).map(s => s.trim()).filter(Boolean);
-      activeRoulette = {
-        id: res.id,
-        name: data.name,
-        options: rawOpts
-      };
-      ctx.showStatus(`Ruleta "${data.name}" creada y cargada en pantalla.`);
-      ctx.refresh();
+      const name = String(data.name || '').trim();
+      const rawOpts = String(data.options || '')
+        .split(/[\n,]/)
+        .map(s => s.trim())
+        .filter(Boolean);
+      if (!name || rawOpts.length < 2) {
+        ctx.showStatus('Ingresa un nombre y al menos 2 opciones válidas.', true);
+        return;
+      }
+      stopSpinAnimation();
+      const res = await api('/api/roulettes', {
+        method: 'POST',
+        body: { name, options: rawOpts }
+      });
+      activeRoulette = res.roulette || { id: res.id, name, options: rawOpts };
+      ctx.showStatus(`Ruleta "${name}" creada y cargada en pantalla.`);
+      await ctx.refresh();
     },
     'form-config-roulette': async (ctx, data) => {
-      const id = Number(data.id);
-      const res = await api(`/api/roulettes/${id}`, {
-        method: 'PUT',
-        body: { name: data.name, options: data.options }
-      });
-      if (res.roulette) {
-        activeRoulette = res.roulette;
+      const errEl = document.getElementById('roul-config-error');
+      const name = String(data.name || '').trim();
+      const validOpts = getValidEditingOptions();
+
+      if (!name || validOpts.length < 2) {
+        if (errEl) {
+          errEl.textContent = 'Debes indicar un nombre y al menos 2 opciones válidas.';
+          errEl.style.display = 'block';
+        }
+        return;
       }
+
+      stopSpinAnimation();
+      const id = Number(data.id);
+      let savedRoulette = null;
+
+      try {
+        if (editingMode === 'create' || !id) {
+          const res = await api('/api/roulettes', {
+            method: 'POST',
+            body: { name, options: validOpts }
+          });
+          savedRoulette = res.roulette || { id: res.id, name, options: validOpts };
+        } else {
+          const res = await api(`/api/roulettes/${id}`, {
+            method: 'PUT',
+            body: { name, options: validOpts }
+          });
+          savedRoulette = res.roulette || { id, name, options: validOpts };
+        }
+      } catch (err) {
+        if (errEl) {
+          errEl.textContent = err.message;
+          errEl.style.display = 'block';
+        }
+        throw err;
+      }
+
+      activeRoulette = savedRoulette;
       const dialog = document.getElementById('dialog-roulette-config');
       if (dialog?.open) dialog.close();
-      ctx.showStatus(`Ruleta "${data.name}" actualizada y cargada.`);
-      ctx.refresh();
+      ctx.showStatus(`Ruleta "${savedRoulette.name}" actualizada y cargada en pantalla.`);
+      await ctx.refresh();
     }
   }
 };

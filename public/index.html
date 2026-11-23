@@ -4,7 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#0b6aa8">
   <title>Hifa — SaaS para Parejas</title>
+  <link rel="icon" type="image/jpeg" href="/assets/hifa-logo.jpg">
+  <link rel="apple-touch-icon" href="/assets/hifa-logo.jpg">
+  <link rel="manifest" href="/manifest.webmanifest">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" crossorigin="anonymous" referrerpolicy="no-referrer">
   <link rel="stylesheet" href="/styles.css">
 </head>
@@ -14,7 +18,7 @@
       <button type="button" id="btn-mobile-menu" class="btn btn-sm mobile-menu-btn" aria-label="Abrir menú de módulos" aria-expanded="false" aria-controls="mobile-nav-drawer" hidden>
         <i class="fa-solid fa-bars" aria-hidden="true"></i>
       </button>
-      <h1><i class="fa-solid fa-heart" style="color:var(--brand); margin-right:0.25rem;"></i> Hifa <span class="hide-xs">Parejas</span></h1>
+      <h1 class="brand-title"><img src="/assets/hifa-logo.jpg" alt="Logo Hifa" class="app-logo"> Hifa <span class="hide-xs">Parejas</span></h1>
       <span id="couple-badge" class="couple-pill" hidden></span>
     </div>
     <div class="header-actions">
@@ -28,6 +32,7 @@
   <!-- Auth View (Before Login) -->
   <main id="auth-view" class="main-area auth-view" hidden>
     <section class="hero" aria-labelledby="hero-title">
+      <img src="/assets/hifa-logo.jpg" alt="Logo oficial de Hifa" class="app-logo-hero">
       <p class="hero-eyebrow"><i class="fa-solid fa-heart" aria-hidden="true"></i> Privado · Para dos · Web y Móvil</p>
       <h2 id="hero-title">Organicen su vida en pareja, <span class="hero-accent">juntos</span>.</h2>
       <p class="hero-lead">Economía compartida, planes y citas con IA, journaling con fotos y videos, tareas, notitas en vivo, metas y recuerdos en un solo espacio diseñado para ustedes.</p>
@@ -171,7 +176,7 @@
     <div class="Drawer-scroller">
       <nav class="Drawer-sheet" aria-label="Módulos en móvil">
         <div class="Drawer-header">
-          <span><i class="fa-solid fa-heart" style="color:var(--brand);"></i> Hifa Parejas</span>
+          <span class="drawer-brand"><img src="/assets/hifa-logo.jpg" alt="Logo Hifa" class="app-logo"> Hifa Parejas</span>
           <button type="button" id="mobile-drawer-close" class="btn btn-sm" aria-label="Cerrar menú" autofocus><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
         </div>
         <ul id="mobile-nav-list" class="Drawer-list"></ul>

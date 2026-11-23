@@ -2,11 +2,23 @@ const { safeJson } = require('../lib/helpers');
 
 function parseRouletteOptions(raw) {
   return Array.isArray(raw)
-    ? raw.map(s => String(s).trim()).filter(Boolean)
+    ? raw.map(s => String(s ?? '').trim()).filter(Boolean)
     : String(raw || '')
         .split(/[\n,]/)
         .map(s => s.trim())
         .filter(Boolean);
+}
+
+function hydrateRoulette(row) {
+  if (!row) return row;
+  row.options = safeJson(row.options_json, []);
+  return row;
+}
+
+async function syncVercelMutation(ctx) {
+  if (process.env.VERCEL === '1' && typeof ctx.syncDbToCloud === 'function') {
+    await ctx.syncDbToCloud().catch(() => {});
+  }
 }
 
 function normalizePlanMedia(raw) {
@@ -33,28 +45,33 @@ module.exports = async function handle(c) {
 
   if (apiPath === '/api/roulettes' && req.method === 'GET') {
     const rows = db.prepare('SELECT * FROM roulettes WHERE couple_id = ? ORDER BY id DESC').all(coupleId);
-    for (const r of rows) r.options = safeJson(r.options_json, []);
-    return send(200, { roulettes: rows });
+    return send(200, { roulettes: rows.map(hydrateRoulette) });
   }
 
   if (apiPath === '/api/roulettes' && req.method === 'POST') {
     const body = await c.body();
+    const name = String(body.name || '').trim();
     const options = parseRouletteOptions(body.options);
-    if (!body.name || options.length < 2) {
+    if (!name || options.length < 2) {
       return send(400, { error: 'Nombre y al menos 2 opciones son requeridos.' });
     }
     const info = db
       .prepare('INSERT INTO roulettes (couple_id, name, options_json) VALUES (?, ?, ?)')
-      .run(coupleId, body.name.trim(), JSON.stringify(options));
-    return send(201, { id: Number(info.lastInsertRowid) });
+      .run(coupleId, name, JSON.stringify(options));
+    const created = hydrateRoulette(
+      db.prepare('SELECT * FROM roulettes WHERE id = ?').get(Number(info.lastInsertRowid))
+    );
+    await syncVercelMutation(ctx);
+    return send(201, { id: created.id, roulette: created });
   }
 
-  if (apiPath.startsWith('/api/roulettes/') && req.method === 'PUT') {
-    const id = Number(apiPath.split('/').pop());
+  const roulMatch = apiPath.match(/^\/api\/roulettes\/(\d+)$/);
+  if (roulMatch && req.method === 'PUT') {
+    const id = Number(roulMatch[1]);
     const existing = db.prepare('SELECT * FROM roulettes WHERE id = ? AND couple_id = ?').get(id, coupleId);
     if (!existing) return send(404, { error: 'Ruleta no encontrada.' });
     const body = await c.body();
-    const name = String(body.name || existing.name).trim();
+    const name = body.name !== undefined ? String(body.name).trim() : existing.name;
     const options = body.options !== undefined ? parseRouletteOptions(body.options) : safeJson(existing.options_json, []);
     if (!name || options.length < 2) {
       return send(400, { error: 'Nombre y al menos 2 opciones son requeridos.' });
@@ -65,14 +82,16 @@ module.exports = async function handle(c) {
       id,
       coupleId
     );
-    const updated = db.prepare('SELECT * FROM roulettes WHERE id = ?').get(id);
-    updated.options = safeJson(updated.options_json, []);
+    const updated = hydrateRoulette(db.prepare('SELECT * FROM roulettes WHERE id = ?').get(id));
+    await syncVercelMutation(ctx);
     return send(200, { ok: true, roulette: updated });
   }
 
-  if (apiPath.startsWith('/api/roulettes/') && req.method === 'DELETE') {
-    const id = Number(apiPath.split('/').pop());
-    db.prepare('DELETE FROM roulettes WHERE id = ? AND couple_id = ?').run(id, coupleId);
+  if (roulMatch && req.method === 'DELETE') {
+    const id = Number(roulMatch[1]);
+    const info = db.prepare('DELETE FROM roulettes WHERE id = ? AND couple_id = ?').run(id, coupleId);
+    if (!info.changes) return send(404, { error: 'Ruleta no encontrada.' });
+    await syncVercelMutation(ctx);
     return send(200, { ok: true });
   }
 

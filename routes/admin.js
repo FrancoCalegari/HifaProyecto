@@ -4,6 +4,10 @@ const {
   restoreLocalBackup,
   migrateLocalToSpiderWeb
 } = require('../lib/cloud-migration');
+const {
+  buildAndroidExportPayload,
+  buildAndroidMarkdownGuide
+} = require('../lib/android-export');
 
 module.exports = async function handle(c) {
   const { req, apiPath, ctx, db, user, send } = c;
@@ -192,6 +196,19 @@ module.exports = async function handle(c) {
     } catch (err) {
       return send(200, { ok: false, error: err.message });
     }
+  }
+
+  // 12. Exportar información de conexión y especificación para App Android
+  if (apiPath === '/api/admin/android-export' && req.method === 'GET') {
+    const jsonSpec = buildAndroidExportPayload();
+    const markdownGuide = buildAndroidMarkdownGuide();
+    return send(200, {
+      ok: true,
+      productionUrl: jsonSpec.backend.productionUrl,
+      logoUrl: jsonSpec.app.logoUrl,
+      json: jsonSpec,
+      markdown: markdownGuide
+    });
   }
 
   return send(404, { error: 'Endpoint de administración no encontrado' });
