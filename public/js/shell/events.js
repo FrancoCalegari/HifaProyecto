@@ -36,37 +36,42 @@ export function initEvents(ctx) {
     }
   });
 
-  // Submits delegados en formularios (document-level para capturar modales nativos)
+function findFormHandler(form, ctx) {
+  const current = getCurrentFeature();
+  const candidates = current ? [current, ...(ctx.features || []).filter(f => f !== current)] : ctx.features || [];
+
+  for (const feature of candidates) {
+    if (!feature?.forms) continue;
+    if (form.id && feature.forms[form.id]) return feature.forms[form.id];
+    for (const cls of form.classList) {
+      if (feature.forms[cls]) return feature.forms[cls];
+    }
+  }
+  return null;
+}
+
+  // Submits delegados en formularios (document-level para capturar modales nativos y formularios por clase o id)
   document.addEventListener('submit', async e => {
     const form = e.target.closest('form') || e.target;
-    if (!form || !form.id) return;
-    if (form.id === 'form-login' || form.id === 'form-register' || form.id === 'form-setup') return;
+    if (!form || form.tagName !== 'FORM') return;
+    if (
+      form.id === 'form-login' ||
+      form.id === 'form-register' ||
+      form.id === 'form-setup' ||
+      (form.id && form.id.startsWith('form-admin-'))
+    ) {
+      return;
+    }
+
+    const handler = findFormHandler(form, ctx);
+    if (!handler) return;
 
     e.preventDefault();
     const fd = new FormData(form);
     const data = Object.fromEntries(fd.entries());
-    const feature = getCurrentFeature();
 
     try {
-      if (feature?.forms) {
-        // Buscar por id del form
-        if (form.id && feature.forms[form.id]) {
-          return await feature.forms[form.id](ctx, data, form);
-        }
-        // O buscar por clase
-        for (const cls of form.classList) {
-          if (feature.forms[cls]) {
-            return await feature.forms[cls](ctx, data, form);
-          }
-        }
-      }
-
-      // Fallback: buscar en todas las features registradas si no coincidió en currentFeature
-      for (const f of ctx.features || []) {
-        if (f?.forms?.[form.id]) {
-          return await f.forms[form.id](ctx, data, form);
-        }
-      }
+      return await handler(ctx, data, form);
     } catch (err) {
       console.error('Error al procesar formulario:', err);
       ctx.showStatus(err.message, true);

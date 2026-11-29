@@ -274,21 +274,66 @@ async function runTests() {
     await req(`/api/tasks/${taskRes.id}`, 'PATCH', { completed: true }, u2.token);
 
     const listRes = await req('/api/lists', 'POST', { name: 'Ferretería' }, u1.token);
-    const itemRes = await req(`/api/lists/${listRes.id}/items`, 'POST', { name: 'Lámpara LED', price: 3500, quantity: '2' }, u1.token);
-    await req(`/api/list-items/${itemRes.id}`, 'PATCH', { checked: true }, u2.token);
+    assert.ok(listRes.id && listRes.list);
+    assert.equal(listRes.list.name, 'Ferretería');
 
-    // 5b. Editar ítem de lista (nombre, precio, cantidad)
-    await req(
+    const itemRes = await req(`/api/lists/${listRes.id}/items`, 'POST', { name: 'Lámpara LED', price: 3500, quantity: '2' }, u1.token);
+    assert.ok(itemRes.id && itemRes.item);
+    assert.equal(itemRes.item.name, 'Lámpara LED');
+    assert.equal(itemRes.listTotals.totalPrice, 3500);
+    assert.equal(itemRes.listTotals.checkedPrice, 0);
+
+    const patchItemRes = await req(`/api/list-items/${itemRes.id}`, 'PATCH', { checked: true }, u2.token);
+    assert.equal(patchItemRes.ok, true);
+    assert.equal(patchItemRes.item.checked, 1);
+    assert.equal(patchItemRes.listTotals.checkedPrice, 3500);
+
+    // 5b. Editar ítem de lista (nombre, precio, cantidad) y validaciones
+    const putItemRes = await req(
       `/api/list-items/${itemRes.id}`,
       'PUT',
       { name: 'Lámpara LED Cálida 12W', price: 4200, quantity: '3' },
       u1.token
     );
+    assert.equal(putItemRes.ok, true);
+    assert.equal(putItemRes.item.name, 'Lámpara LED Cálida 12W');
+    assert.equal(putItemRes.listTotals.totalPrice, 4200);
+
+    const missingListItemRes = await fetch(`${baseUrl}/api/lists/999999/items`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${u1.token}` },
+      body: JSON.stringify({ name: 'Fantasma', price: 100 })
+    });
+    assert.equal(missingListItemRes.status, 404);
+
+    const emptyListNameRes = await fetch(`${baseUrl}/api/lists`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${u1.token}` },
+      body: JSON.stringify({ name: '   ' })
+    });
+    assert.equal(emptyListNameRes.status, 400);
+
+    const emptyEditItemRes = await fetch(`${baseUrl}/api/list-items/${itemRes.id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${u1.token}` },
+      body: JSON.stringify({ name: '   ' })
+    });
+    assert.equal(emptyEditItemRes.status, 400);
+
     const updatedLists = await req('/api/lists', 'GET', null, u1.token);
     const editedItem = updatedLists.lists.find(l => l.id === listRes.id).items.find(i => i.id === itemRes.id);
     assert.equal(editedItem.name, 'Lámpara LED Cálida 12W');
     assert.equal(editedItem.price, 4200);
     assert.equal(editedItem.quantity, '3');
+
+    const delItemRes = await req(`/api/list-items/${itemRes.id}`, 'DELETE', null, u1.token);
+    assert.equal(delItemRes.ok, true);
+    assert.equal(delItemRes.listTotals.totalPrice, 0);
+    const delItemAgain = await fetch(`${baseUrl}/api/list-items/${itemRes.id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${u1.token}` }
+    });
+    assert.equal(delItemAgain.status, 404);
 
     await req(
       '/api/calendar',
