@@ -109,6 +109,10 @@ export default {
       if (avatarUrl) payload.avatar_url = avatarUrl;
       const res = await api('/api/settings/user', { method: 'PUT', body: payload });
       state.user = res.user;
+      if (res.token) {
+        state.token = res.token;
+        localStorage.setItem('hifa_token', res.token);
+      }
       applyTheme(state.user.theme);
       ctx.showStatus('Configuración guardada.');
       ctx.refresh();

@@ -36,7 +36,56 @@ function normalizePlanMedia(raw) {
 function hydratePlan(row) {
   if (!row) return row;
   row.media = normalizePlanMedia(row.media_json);
+  if (row.couple_id === null) row.selected_for_week = 0;
   return row;
+}
+
+function selectPlanForCouple(db, coupleId, userId, target) {
+  db.prepare('UPDATE weekly_plans SET selected_for_week = 0 WHERE couple_id = ?').run(coupleId);
+
+  if (target.couple_id === null) {
+    const existingClone = db
+      .prepare('SELECT * FROM weekly_plans WHERE couple_id = ? AND title = ? LIMIT 1')
+      .get(coupleId, target.title);
+    if (existingClone) {
+      db.prepare('UPDATE weekly_plans SET selected_for_week = 1 WHERE id = ? AND couple_id = ?').run(
+        existingClone.id,
+        coupleId
+      );
+      existingClone.selected_for_week = 1;
+      return hydratePlan(existingClone);
+    }
+
+    const info = db
+      .prepare(`
+        INSERT INTO weekly_plans (
+          couple_id, title, category, weather, source, selected_for_week, proposed_by,
+          description, location, planned_by, planned_date, status, rating, journal_text, mood, media_json
+        ) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `)
+      .run(
+        coupleId,
+        target.title,
+        target.category || 'Cita',
+        target.weather || 'Cualquiera',
+        target.source || 'system',
+        userId,
+        target.description || '',
+        target.location || '',
+        target.planned_by || '',
+        target.planned_date || '',
+        target.status || 'pending',
+        Number(target.rating || 0),
+        target.journal_text || '',
+        target.mood || '',
+        target.media_json || '[]'
+      );
+    return hydratePlan(db.prepare('SELECT * FROM weekly_plans WHERE id = ?').get(Number(info.lastInsertRowid)));
+  }
+
+  db.prepare('UPDATE weekly_plans SET selected_for_week = 1 WHERE id = ? AND couple_id = ?').run(target.id, coupleId);
+  target.selected_for_week = 1;
+  return hydratePlan(target);
 }
 
 module.exports = async function handle(c) {
@@ -147,11 +196,9 @@ module.exports = async function handle(c) {
   if (apiPath === '/api/plans/random' && req.method === 'POST') {
     const plans = db.prepare('SELECT * FROM weekly_plans WHERE couple_id IS NULL OR couple_id = ?').all(coupleId);
     if (plans.length === 0) return send(400, { error: 'No hay planes cargados' });
-    const chosen = plans[Math.floor(Math.random() * plans.length)];
-    db.prepare('UPDATE weekly_plans SET selected_for_week = 0 WHERE couple_id = ? OR couple_id IS NULL').run(coupleId);
-    db.prepare('UPDATE weekly_plans SET selected_for_week = 1 WHERE id = ?').run(chosen.id);
-    chosen.selected_for_week = 1;
-    return send(200, { chosen: hydratePlan(chosen) });
+    const rawChosen = plans[Math.floor(Math.random() * plans.length)];
+    const chosen = selectPlanForCouple(db, coupleId, user.id, rawChosen);
+    return send(200, { chosen });
   }
 
   if (apiPath === '/api/plans/ai' && req.method === 'POST') {
@@ -177,14 +224,13 @@ module.exports = async function handle(c) {
     return send(200, { provider: providerLabel, model: aiResult.model || null, plans: inserted });
   }
 
-  if (apiPath.match(/^\/api\/plans\/\d+\/select$/) && req.method === 'POST') {
-    const id = Number(apiPath.split('/')[3]);
+  const planSelectMatch = apiPath.match(/^\/api\/plans\/(\d+)\/select$/);
+  if (planSelectMatch && req.method === 'POST') {
+    const id = Number(planSelectMatch[1]);
     const target = db.prepare('SELECT * FROM weekly_plans WHERE id = ? AND (couple_id IS NULL OR couple_id = ?)').get(id, coupleId);
     if (!target) return send(404, { error: 'Plan no encontrado' });
-    db.prepare('UPDATE weekly_plans SET selected_for_week = 0 WHERE couple_id = ? OR couple_id IS NULL').run(coupleId);
-    db.prepare('UPDATE weekly_plans SET selected_for_week = 1 WHERE id = ?').run(id);
-    target.selected_for_week = 1;
-    return send(200, { ok: true, chosen: hydratePlan(target) });
+    const chosen = selectPlanForCouple(db, coupleId, user.id, target);
+    return send(200, { ok: true, chosen });
   }
 
   if (apiPath.match(/^\/api\/plans\/\d+$/) && req.method === 'PUT') {
@@ -246,9 +292,11 @@ module.exports = async function handle(c) {
     return send(200, { ok: true, id: savedId, plan: updated });
   }
 
-  if (apiPath.startsWith('/api/plans/') && req.method === 'DELETE') {
-    const id = Number(apiPath.split('/').pop());
-    db.prepare('DELETE FROM weekly_plans WHERE id = ? AND couple_id = ?').run(id, coupleId);
+  const planDelMatch = apiPath.match(/^\/api\/plans\/(\d+)$/);
+  if (planDelMatch && req.method === 'DELETE') {
+    const id = Number(planDelMatch[1]);
+    const info = db.prepare('DELETE FROM weekly_plans WHERE id = ? AND couple_id = ?').run(id, coupleId);
+    if (!info.changes) return send(404, { error: 'Plan no encontrado' });
     return send(200, { ok: true });
   }
 

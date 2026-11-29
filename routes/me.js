@@ -1,5 +1,5 @@
 const crypto = require('node:crypto');
-const { hashPassword } = require('../lib/auth');
+const { hashPassword, createSessionToken } = require('../lib/auth');
 const { safeJson } = require('../lib/helpers');
 
 module.exports = async function handle(c) {
@@ -115,10 +115,17 @@ module.exports = async function handle(c) {
 
   if (apiPath === '/api/settings/user' && req.method === 'PUT') {
     const body = await c.body();
-    const firstName = body.first_name || user.first_name;
-    const lastName = body.last_name || user.last_name;
+    const firstName = body.first_name !== undefined ? String(body.first_name).trim() : user.first_name;
+    const lastName = body.last_name !== undefined ? String(body.last_name).trim() : user.last_name;
     const age = body.age !== undefined ? Number(body.age) : user.age;
-    const email = body.email ? String(body.email).trim().toLowerCase() : user.email;
+    const email = body.email !== undefined ? String(body.email).trim().toLowerCase() : user.email;
+    if (!firstName || !lastName || !email || !Number.isFinite(age) || age < 14) {
+      return send(400, { error: 'Nombre, apellido, edad válida (>= 14) y correo son obligatorios.' });
+    }
+    const emailConflict = db.prepare('SELECT id FROM users WHERE LOWER(email) = ? AND id != ?').get(email, user.id);
+    if (emailConflict) {
+      return send(409, { error: 'El correo ya está en uso por otra cuenta.' });
+    }
     const avatarUrl = body.avatar_url !== undefined ? body.avatar_url : user.avatar_url;
     const theme = body.theme || user.theme;
     const language = body.language || user.language;
@@ -129,14 +136,29 @@ module.exports = async function handle(c) {
       `UPDATE users SET first_name = ?, last_name = ?, age = ?, email = ?, avatar_url = ?, theme = ?, language = ?, currency = ?, notifications_enabled = ? WHERE id = ?`
     ).run(firstName, lastName, age, email, avatarUrl, theme, language, currency, notificationsEnabled, user.id);
 
-    if (body.new_password && String(body.new_password).length >= 4) {
+    if (body.new_password !== undefined && String(body.new_password).length > 0) {
+      if (String(body.new_password).length < 4) {
+        return send(400, { error: 'La nueva contraseña debe tener al menos 4 caracteres.' });
+      }
       db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(body.new_password), user.id);
     }
 
     const updatedUser = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id);
+    const emailChanged = email !== String(user.email || '').toLowerCase();
+    let freshToken;
+    let headers;
+    if (emailChanged) {
+      freshToken = createSessionToken(updatedUser);
+      db.prepare('INSERT INTO sessions (token, user_id) VALUES (?, ?)').run(freshToken, updatedUser.id);
+      const isHttps = req.headers['x-forwarded-proto'] === 'https' || process.env.VERCEL === '1';
+      headers = {
+        'Set-Cookie': `hifa_token=${freshToken}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000${isHttps ? '; Secure' : ''}`
+      };
+    }
+
     delete updatedUser.password_hash;
     updatedUser.tastes = safeJson(updatedUser.tastes_json, {});
-    return send(200, { ok: true, user: updatedUser });
+    return send(200, { ok: true, user: updatedUser, ...(freshToken ? { token: freshToken } : {}) }, headers);
   }
 
   return false;

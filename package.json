@@ -5,7 +5,8 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test": "node test.js"
+    "test": "node test.js",
+    "test:endpoints": "node test-endpoints.js"
   },
   "engines": {
     "node": ">=22.5.0"

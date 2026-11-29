@@ -65,7 +65,7 @@ module.exports = async function handle(c) {
         coupleId,
         nowIso
       ) || null,
-      week_plan: one('SELECT title, category FROM weekly_plans WHERE (couple_id = ? OR couple_id IS NULL) AND selected_for_week = 1', coupleId) || null,
+      week_plan: one('SELECT title, category FROM weekly_plans WHERE couple_id = ? AND selected_for_week = 1', coupleId) || null,
       next_period: mensProj?.nextPeriodStart || '',
       me: { first_name: user.first_name, avatar_url: user.avatar_url, tastes: user.tastes },
       partner: { first_name: partner.first_name, avatar_url: partner.avatar_url, tastes: partner.tastes }

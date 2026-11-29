@@ -13,23 +13,30 @@ module.exports = async function handle(c) {
 
   if (apiPath === '/api/auth/register' && req.method === 'POST') {
     const body = await c.body();
-    const { first_name, last_name, age, email, password, avatar_url } = body;
-    if (!first_name || !last_name || !email || !password || !age) {
-      return send(400, { error: 'Nombre, apellido, edad, correo y contraseña(s) son obligatorios.' });
+    const firstName = String(body.first_name ?? '').trim();
+    const lastName = String(body.last_name ?? '').trim();
+    const ageNum = Number(body.age);
+    const cleanEmail = String(body.email ?? '').trim().toLowerCase();
+    const rawPassword = String(body.password ?? '');
+    if (!firstName || !lastName || !cleanEmail || !rawPassword.trim() || !Number.isFinite(ageNum) || ageNum < 14) {
+      return send(400, { error: 'Nombre, apellido, edad (>= 14), correo y contraseña válidos son obligatorios.' });
     }
-    const cleanEmail = String(email).trim().toLowerCase();
-    const exists = db.prepare('SELECT id FROM users WHERE email = ?').get(cleanEmail);
+    if (rawPassword.length < 4) {
+      return send(400, { error: 'La contraseña debe tener al menos 4 caracteres.' });
+    }
+    const exists = db.prepare('SELECT id FROM users WHERE LOWER(email) = ?').get(cleanEmail);
     if (exists) {
       return send(409, { error: 'El correo ya está registrado.' });
     }
     const pairCode = 'HIFA-' + crypto.randomBytes(3).toString('hex').toUpperCase();
-    const finalAvatar = avatar_url && avatar_url.trim() ? avatar_url.trim() : defaultAvatarSvg(`${first_name} ${last_name}`);
-    const pwHash = hashPassword(password);
+    const avatarRaw = typeof body.avatar_url === 'string' ? body.avatar_url.trim() : '';
+    const finalAvatar = avatarRaw || defaultAvatarSvg(`${firstName} ${lastName}`);
+    const pwHash = hashPassword(rawPassword);
     const info = db
       .prepare(
         'INSERT INTO users (first_name, last_name, age, email, password_hash, avatar_url, pair_code) VALUES (?, ?, ?, ?, ?, ?, ?)'
       )
-      .run(first_name.trim(), last_name.trim(), Number(age), cleanEmail, pwHash, finalAvatar, pairCode);
+      .run(firstName, lastName, ageNum, cleanEmail, pwHash, finalAvatar, pairCode);
 
     const userId = Number(info.lastInsertRowid);
     const user = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
@@ -149,11 +156,29 @@ module.exports = async function handle(c) {
   // Upload endpoint (works authenticated or during registration)
   if (apiPath === '/api/upload' && req.method === 'POST') {
     const body = await c.body();
-    const { filename = 'upload.png', dataUrl = '' } = body;
-    const match = String(dataUrl).match(/^data:([^;]+);base64,(.+)$/);
-    if (!match) return send(400, { error: 'Formato dataUrl inválido' });
-    const mimeType = match[1];
-    const buffer = Buffer.from(match[2], 'base64');
+    const filename = String(body.filename || 'upload.png').trim() || 'upload.png';
+    const rawDataUrl = typeof body.dataUrl === 'string' ? body.dataUrl.trim() : '';
+    const rawBase64 = typeof body.base64 === 'string' ? body.base64.trim() : '';
+
+    let mimeType = typeof body.mimeType === 'string' && body.mimeType.trim() ? body.mimeType.trim() : 'application/octet-stream';
+    let b64Payload = '';
+
+    const sourceStr = rawDataUrl || rawBase64;
+    const dataUrlMatch = sourceStr.match(/^data:([^;,]+)(?:;[^,]*)?;base64,([\s\S]+)$/);
+    if (dataUrlMatch) {
+      mimeType = dataUrlMatch[1].trim();
+      b64Payload = dataUrlMatch[2].replace(/\s+/g, '');
+    } else if (rawBase64) {
+      b64Payload = rawBase64.replace(/\s+/g, '');
+    }
+
+    if (!b64Payload) {
+      return send(400, { error: 'Formato dataUrl o base64 inválido' });
+    }
+    const buffer = Buffer.from(b64Payload, 'base64');
+    if (buffer.length === 0) {
+      return send(400, { error: 'Archivo vacío o base64 inválido' });
+    }
     const saved = await saveUploadFile(filename, buffer, mimeType);
     return send(200, saved);
   }

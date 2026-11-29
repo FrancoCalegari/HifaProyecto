@@ -116,8 +116,11 @@ module.exports = async function handle(c) {
   }
 
   // Eliminar billetera
-  if (apiPath.startsWith('/api/wallets/') && req.method === 'DELETE') {
-    const id = Number(apiPath.split('/').pop());
+  const walletMatch = apiPath.match(/^\/api\/wallets\/(\d+)$/);
+  if (walletMatch && req.method === 'DELETE') {
+    const id = Number(walletMatch[1]);
+    const existing = db.prepare('SELECT id FROM wallets WHERE id = ? AND couple_id = ?').get(id, coupleId);
+    if (!existing) return send(404, { error: 'Billetera no encontrada' });
     db.prepare('DELETE FROM transactions WHERE wallet_id = ? AND couple_id = ?').run(id, coupleId);
     db.prepare('DELETE FROM recurring_services WHERE wallet_id = ? AND couple_id = ?').run(id, coupleId);
     db.prepare('DELETE FROM wallets WHERE id = ? AND couple_id = ?').run(id, coupleId);
@@ -128,8 +131,14 @@ module.exports = async function handle(c) {
   if (apiPath === '/api/transactions' && req.method === 'POST') {
     const body = await c.body();
     const { wallet_id, user_id, kind, scope, mode, category, amount, description, date } = body;
-    if (!wallet_id || !kind || !category || !amount) {
-      return send(400, { error: 'Billetera, tipo, categoría y monto son obligatorios.' });
+    const cleanCat = String(category || '').trim();
+    const numAmount = Number(amount);
+    if (!wallet_id || !['ingreso', 'egreso'].includes(kind) || !cleanCat || !Number.isFinite(numAmount) || numAmount <= 0) {
+      return send(400, { error: 'Billetera, tipo válido (ingreso/egreso), categoría y monto (> 0) son obligatorios.' });
+    }
+    const wallet = db.prepare('SELECT id FROM wallets WHERE id = ? AND couple_id = ?').get(Number(wallet_id), coupleId);
+    if (!wallet) {
+      return send(404, { error: 'Billetera no encontrada para esta pareja.' });
     }
     const whoId = user_id ? Number(user_id) : user.id;
     const txDate = date || new Date().toISOString().slice(0, 10);
@@ -145,8 +154,8 @@ module.exports = async function handle(c) {
         kind,
         scope || 'compartido',
         mode || 'transferencia',
-        category.trim(),
-        Number(amount),
+        cleanCat,
+        numAmount,
         description || '',
         txDate
       );
@@ -154,9 +163,11 @@ module.exports = async function handle(c) {
   }
 
   // Eliminar movimiento
-  if (apiPath.startsWith('/api/transactions/') && req.method === 'DELETE') {
-    const id = Number(apiPath.split('/').pop());
-    db.prepare('DELETE FROM transactions WHERE id = ? AND couple_id = ?').run(id, coupleId);
+  const txMatch = apiPath.match(/^\/api\/transactions\/(\d+)$/);
+  if (txMatch && req.method === 'DELETE') {
+    const id = Number(txMatch[1]);
+    const info = db.prepare('DELETE FROM transactions WHERE id = ? AND couple_id = ?').run(id, coupleId);
+    if (!info.changes) return send(404, { error: 'Movimiento no encontrado' });
     return send(200, { ok: true });
   }
 
@@ -178,8 +189,14 @@ module.exports = async function handle(c) {
   if (apiPath === '/api/recurring-services' && req.method === 'POST') {
     const body = await c.body();
     const { wallet_id, name, amount, day_of_month, category, scope, mode, user_id, description } = body;
-    if (!wallet_id || !name || !amount || !day_of_month) {
-      return send(400, { error: 'Billetera, nombre, monto y día del mes son obligatorios.' });
+    const cleanName = String(name || '').trim();
+    const numAmount = Number(amount);
+    if (!wallet_id || !cleanName || !Number.isFinite(numAmount) || numAmount <= 0 || !day_of_month) {
+      return send(400, { error: 'Billetera, nombre, monto (> 0) y día del mes son obligatorios.' });
+    }
+    const wallet = db.prepare('SELECT id FROM wallets WHERE id = ? AND couple_id = ?').get(Number(wallet_id), coupleId);
+    if (!wallet) {
+      return send(404, { error: 'Billetera no encontrada para esta pareja.' });
     }
     const whoId = user_id ? Number(user_id) : user.id;
     const day = Math.min(Math.max(1, Number(day_of_month)), 31);
@@ -192,9 +209,9 @@ module.exports = async function handle(c) {
         coupleId,
         Number(wallet_id),
         whoId,
-        name.trim(),
+        cleanName,
         (category || 'Servicios y Suscripciones').trim(),
-        Number(amount),
+        numAmount,
         day,
         scope || 'compartido',
         mode || 'debito_automatico',
@@ -207,18 +224,25 @@ module.exports = async function handle(c) {
     return send(201, { id: Number(info.lastInsertRowid) });
   }
 
-  if (apiPath.startsWith('/api/recurring-services/') && req.method === 'PUT') {
-    const id = Number(apiPath.split('/').pop());
+  const srvMatch = apiPath.match(/^\/api\/recurring-services\/(\d+)$/);
+  if (srvMatch && req.method === 'PUT') {
+    const id = Number(srvMatch[1]);
     const body = await c.body();
     const existing = db.prepare('SELECT * FROM recurring_services WHERE id = ? AND couple_id = ?').get(id, coupleId);
     if (!existing) return send(404, { error: 'Servicio recurrente no encontrado' });
 
-    const name = body.name ? body.name.trim() : existing.name;
+    const name = body.name ? String(body.name).trim() : existing.name;
     const walletId = body.wallet_id ? Number(body.wallet_id) : existing.wallet_id;
+    const wallet = db.prepare('SELECT id FROM wallets WHERE id = ? AND couple_id = ?').get(walletId, coupleId);
+    if (!wallet) return send(404, { error: 'Billetera no encontrada para esta pareja.' });
+
     const userId = body.user_id ? Number(body.user_id) : existing.user_id;
     const amount = body.amount !== undefined ? Number(body.amount) : existing.amount;
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return send(400, { error: 'El monto debe ser mayor a 0.' });
+    }
     const dayOfMonth = body.day_of_month !== undefined ? Math.min(Math.max(1, Number(body.day_of_month)), 31) : existing.day_of_month;
-    const category = body.category !== undefined ? body.category.trim() : existing.category;
+    const category = body.category !== undefined ? String(body.category).trim() : existing.category;
     const scope = body.scope || existing.scope;
     const mode = body.mode || existing.mode;
     const description = body.description !== undefined ? body.description : existing.description;
@@ -234,18 +258,21 @@ module.exports = async function handle(c) {
     return send(200, { ok: true });
   }
 
-  if (apiPath.startsWith('/api/recurring-services/') && req.method === 'PATCH') {
-    const id = Number(apiPath.split('/').pop());
+  if (srvMatch && req.method === 'PATCH') {
+    const id = Number(srvMatch[1]);
     const body = await c.body();
+    const existing = db.prepare('SELECT id FROM recurring_services WHERE id = ? AND couple_id = ?').get(id, coupleId);
+    if (!existing) return send(404, { error: 'Servicio recurrente no encontrado' });
     if (body.active !== undefined) {
       db.prepare('UPDATE recurring_services SET active = ? WHERE id = ? AND couple_id = ?').run(body.active ? 1 : 0, id, coupleId);
     }
     return send(200, { ok: true });
   }
 
-  if (apiPath.startsWith('/api/recurring-services/') && req.method === 'DELETE') {
-    const id = Number(apiPath.split('/').pop());
-    db.prepare('DELETE FROM recurring_services WHERE id = ? AND couple_id = ?').run(id, coupleId);
+  if (srvMatch && req.method === 'DELETE') {
+    const id = Number(srvMatch[1]);
+    const info = db.prepare('DELETE FROM recurring_services WHERE id = ? AND couple_id = ?').run(id, coupleId);
+    if (!info.changes) return send(404, { error: 'Servicio recurrente no encontrado' });
     return send(200, { ok: true });
   }
 

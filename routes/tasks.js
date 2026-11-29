@@ -25,18 +25,21 @@ module.exports = async function handle(c) {
     return send(201, { id: Number(info.lastInsertRowid) });
   }
 
-  if (apiPath.startsWith('/api/tasks/') && req.method === 'PATCH') {
-    const id = Number(apiPath.split('/').pop());
+  const taskMatch = apiPath.match(/^\/api\/tasks\/(\d+)$/);
+  if (taskMatch && req.method === 'PATCH') {
+    const id = Number(taskMatch[1]);
     const body = await c.body();
     if (body.completed !== undefined) {
-      db.prepare('UPDATE tasks SET completed = ? WHERE id = ? AND couple_id = ?').run(body.completed ? 1 : 0, id, coupleId);
+      const info = db.prepare('UPDATE tasks SET completed = ? WHERE id = ? AND couple_id = ?').run(body.completed ? 1 : 0, id, coupleId);
+      if (!info.changes) return send(404, { error: 'Tarea no encontrada' });
     }
     return send(200, { ok: true });
   }
 
-  if (apiPath.startsWith('/api/tasks/') && req.method === 'DELETE') {
-    const id = Number(apiPath.split('/').pop());
-    db.prepare('DELETE FROM tasks WHERE id = ? AND couple_id = ?').run(id, coupleId);
+  if (taskMatch && req.method === 'DELETE') {
+    const id = Number(taskMatch[1]);
+    const info = db.prepare('DELETE FROM tasks WHERE id = ? AND couple_id = ?').run(id, coupleId);
+    if (!info.changes) return send(404, { error: 'Tarea no encontrada' });
     return send(200, { ok: true });
   }
 

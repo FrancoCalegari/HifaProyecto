@@ -50,9 +50,11 @@ module.exports = async function handle(c) {
     return send(201, { id: Number(info.lastInsertRowid) });
   }
 
-  if (apiPath.startsWith('/api/capsules/') && req.method === 'DELETE') {
-    const id = Number(apiPath.split('/').pop());
-    db.prepare('DELETE FROM time_capsules WHERE id = ? AND couple_id = ?').run(id, coupleId);
+  const capMatch = apiPath.match(/^\/api\/capsules\/(\d+)$/);
+  if (capMatch && req.method === 'DELETE') {
+    const id = Number(capMatch[1]);
+    const info = db.prepare('DELETE FROM time_capsules WHERE id = ? AND couple_id = ?').run(id, coupleId);
+    if (!info.changes) return send(404, { error: 'Cápsula no encontrada' });
     return send(200, { ok: true });
   }
 

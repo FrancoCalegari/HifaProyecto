@@ -52,22 +52,23 @@ module.exports = async function handle(c) {
     return send(201, { id: Number(info.lastInsertRowid), status });
   }
 
-  if (apiPath.startsWith('/api/cravings/') && apiPath.endsWith('/respond') && req.method === 'POST') {
-    const parts = apiPath.split('/');
-    const id = Number(parts[parts.length - 2]);
+  const cravRespondMatch = apiPath.match(/^\/api\/cravings\/(\d+)\/respond$/);
+  if (cravRespondMatch && req.method === 'POST') {
+    const id = Number(cravRespondMatch[1]);
     const body = await c.body();
     const accept = Boolean(body.accept);
-    if (accept) {
-      db.prepare("UPDATE cravings SET status = 'active' WHERE id = ? AND couple_id = ?").run(id, coupleId);
-    } else {
-      db.prepare("UPDATE cravings SET status = 'rejected' WHERE id = ? AND couple_id = ?").run(id, coupleId);
-    }
+    const info = accept
+      ? db.prepare("UPDATE cravings SET status = 'active' WHERE id = ? AND couple_id = ?").run(id, coupleId)
+      : db.prepare("UPDATE cravings SET status = 'rejected' WHERE id = ? AND couple_id = ?").run(id, coupleId);
+    if (!info.changes) return send(404, { error: 'Antojo no encontrado' });
     return send(200, { ok: true, status: accept ? 'active' : 'rejected' });
   }
 
-  if (apiPath.startsWith('/api/cravings/') && req.method === 'DELETE') {
-    const id = Number(apiPath.split('/').pop());
-    db.prepare('DELETE FROM cravings WHERE id = ? AND couple_id = ?').run(id, coupleId);
+  const cravDelMatch = apiPath.match(/^\/api\/cravings\/(\d+)$/);
+  if (cravDelMatch && req.method === 'DELETE') {
+    const id = Number(cravDelMatch[1]);
+    const info = db.prepare('DELETE FROM cravings WHERE id = ? AND couple_id = ?').run(id, coupleId);
+    if (!info.changes) return send(404, { error: 'Antojo no encontrado' });
     return send(200, { ok: true });
   }
 

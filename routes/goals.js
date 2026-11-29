@@ -59,16 +59,19 @@ module.exports = async function handle(c) {
     return send(200, { ok: true, current_value: nextVal, finished });
   }
 
-  if (apiPath.startsWith('/api/goals/') && apiPath.endsWith('/finish') && req.method === 'POST') {
-    const parts = apiPath.split('/');
-    const id = Number(parts[parts.length - 2]);
-    db.prepare('UPDATE goals SET finished = 1 WHERE id = ? AND couple_id = ?').run(id, coupleId);
+  const goalFinishMatch = apiPath.match(/^\/api\/goals\/(\d+)\/finish$/);
+  if (goalFinishMatch && req.method === 'POST') {
+    const id = Number(goalFinishMatch[1]);
+    const info = db.prepare('UPDATE goals SET finished = 1 WHERE id = ? AND couple_id = ?').run(id, coupleId);
+    if (!info.changes) return send(404, { error: 'Meta no encontrada' });
     return send(200, { ok: true, finished: 1 });
   }
 
-  if (apiPath.startsWith('/api/goals/') && req.method === 'DELETE') {
-    const id = Number(apiPath.split('/').pop());
-    db.prepare('DELETE FROM goals WHERE id = ? AND couple_id = ?').run(id, coupleId);
+  const goalDelMatch = apiPath.match(/^\/api\/goals\/(\d+)$/);
+  if (goalDelMatch && req.method === 'DELETE') {
+    const id = Number(goalDelMatch[1]);
+    const info = db.prepare('DELETE FROM goals WHERE id = ? AND couple_id = ?').run(id, coupleId);
+    if (!info.changes) return send(404, { error: 'Meta no encontrada' });
     return send(200, { ok: true });
   }
 

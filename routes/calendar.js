@@ -40,9 +40,11 @@ module.exports = async function handle(c) {
     return send(201, { id: Number(info.lastInsertRowid) });
   }
 
-  if (apiPath.startsWith('/api/calendar/') && req.method === 'DELETE') {
-    const id = Number(apiPath.split('/').pop());
-    db.prepare('DELETE FROM calendar_events WHERE id = ? AND couple_id = ?').run(id, coupleId);
+  const calMatch = apiPath.match(/^\/api\/calendar\/(\d+)$/);
+  if (calMatch && req.method === 'DELETE') {
+    const id = Number(calMatch[1]);
+    const info = db.prepare('DELETE FROM calendar_events WHERE id = ? AND couple_id = ?').run(id, coupleId);
+    if (!info.changes) return send(404, { error: 'Evento no encontrado' });
     return send(200, { ok: true });
   }
 

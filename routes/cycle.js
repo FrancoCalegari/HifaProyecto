@@ -95,15 +95,33 @@ module.exports = async function handle(c) {
   }
 
   // 3. Eliminar registro de un día
-  if (apiPath.startsWith('/api/cycle/log/') && req.method === 'DELETE') {
-    const targetDate = apiPath.split('/').pop();
-    db.prepare('DELETE FROM menstrual_logs WHERE couple_id = ? AND date = ?').run(coupleId, targetDate);
+  const delCycleMatch = apiPath.match(/^\/api\/cycle\/log\/(\d{4}-\d{2}-\d{2})$/);
+  if (delCycleMatch && req.method === 'DELETE') {
+    const targetDate = delCycleMatch[1];
+    const info = db.prepare('DELETE FROM menstrual_logs WHERE couple_id = ? AND date = ?').run(coupleId, targetDate);
+    if (!info.changes) return send(404, { error: 'Registro de ciclo no encontrado' });
     return send(200, { ok: true });
   }
 
   // 4. Configurar método y parámetros del ciclo
   if (apiPath === '/api/cycle/settings' && (req.method === 'PUT' || req.method === 'POST')) {
     const body = await c.body();
+    if (body.cycleDays !== undefined) {
+      const cd = Number(body.cycleDays);
+      if (!Number.isFinite(cd) || cd < 15 || cd > 60) {
+        return send(400, { error: 'La duración del ciclo debe estar entre 15 y 60 días.' });
+      }
+    }
+    if (body.periodDays !== undefined) {
+      const pd = Number(body.periodDays);
+      if (!Number.isFinite(pd) || pd < 1 || pd > 15) {
+        return send(400, { error: 'Los días de período deben estar entre 1 y 15.' });
+      }
+    }
+    if (body.lastStart && !/^\d{4}-\d{2}-\d{2}$/.test(String(body.lastStart))) {
+      return send(400, { error: 'Formato de fecha lastStart inválido (YYYY-MM-DD).' });
+    }
+
     const couple = db.prepare('SELECT menstrual_data_json FROM couples WHERE id = ?').get(coupleId);
     const current = safeJson(couple.menstrual_data_json, {
       lastStart: '',
@@ -116,8 +134,8 @@ module.exports = async function handle(c) {
     const nextSettings = {
       ...current,
       contraceptive_method: body.contraceptive_method || current.contraceptive_method || 'pastillas_28',
-      cycleDays: Number(body.cycleDays || current.cycleDays || 28),
-      periodDays: Number(body.periodDays || current.periodDays || 5),
+      cycleDays: body.cycleDays !== undefined ? Number(body.cycleDays) : Number(current.cycleDays || 28),
+      periodDays: body.periodDays !== undefined ? Number(body.periodDays) : Number(current.periodDays || 5),
       lastStart: body.lastStart ?? current.lastStart ?? '',
       notes: body.notes ?? current.notes ?? '',
       history: Array.isArray(body.history) ? body.history : current.history || []
@@ -143,14 +161,30 @@ module.exports = async function handle(c) {
 
   if (apiPath === '/api/menstrual' && req.method === 'PUT') {
     const body = await c.body();
+    if (body.cycleDays !== undefined) {
+      const cd = Number(body.cycleDays);
+      if (!Number.isFinite(cd) || cd < 15 || cd > 60) {
+        return send(400, { error: 'La duración del ciclo debe estar entre 15 y 60 días.' });
+      }
+    }
+    if (body.periodDays !== undefined) {
+      const pd = Number(body.periodDays);
+      if (!Number.isFinite(pd) || pd < 1 || pd > 15) {
+        return send(400, { error: 'Los días de período deben estar entre 1 y 15.' });
+      }
+    }
+    if (body.lastStart && !/^\d{4}-\d{2}-\d{2}$/.test(String(body.lastStart))) {
+      return send(400, { error: 'Formato de fecha lastStart inválido (YYYY-MM-DD).' });
+    }
+
     const couple = db.prepare('SELECT menstrual_data_json FROM couples WHERE id = ?').get(coupleId);
     const current = safeJson(couple.menstrual_data_json, { lastStart: '', periodDays: 5, cycleDays: 28, history: [] });
 
     const nextSettings = {
       ...current,
       lastStart: body.lastStart ?? current.lastStart,
-      periodDays: Number(body.periodDays || current.periodDays || 5),
-      cycleDays: Number(body.cycleDays || current.cycleDays || 28),
+      periodDays: body.periodDays !== undefined ? Number(body.periodDays) : Number(current.periodDays || 5),
+      cycleDays: body.cycleDays !== undefined ? Number(body.cycleDays) : Number(current.cycleDays || 28),
       notes: body.notes ?? current.notes ?? '',
       history: Array.isArray(body.history) ? body.history : current.history || []
     };
