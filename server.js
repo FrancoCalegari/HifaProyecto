@@ -6,7 +6,7 @@ const { sendJson, readBody } = require('./lib/http');
 const { getAuthUser } = require('./lib/auth');
 const { MIME_TYPES } = require('./lib/helpers');
 const { createCoupleHelpers } = require('./lib/couple');
-const { canSyncToCloud } = require('./lib/cloud-sync');
+const { canSyncToCloud, checkRemoteSnapshotNewer } = require('./lib/cloud-sync');
 
 const READ_ONLY_MUTATION_ROUTES = new Set([
   '/api/admin/spiderweb/test',
@@ -97,7 +97,7 @@ function createApp(customDataDir) {
       // Detectar operaciones de mutación para persistirlas en SpiderWebAPI antes de responder en producción
       const isMutation = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method);
 
-      // Serve uploaded files
+      // Serve uploaded files with immutable HTTP caching and ETag support
       if (pathname.startsWith('/uploads/') && req.method === 'GET') {
         const fileName = path.basename(pathname);
         const filePath = path.join(uploadsDir, fileName);
@@ -105,8 +105,18 @@ function createApp(customDataDir) {
           res.writeHead(404);
           return res.end('Not found');
         }
-        const ext = path.extname(fileName).toLowerCase();
-        res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
+        const stat = fs.statSync(filePath);
+        const etag = `"local-${stat.size}-${Math.floor(stat.mtimeMs)}"`;
+        const headers = {
+          'Content-Type': MIME_TYPES[path.extname(fileName).toLowerCase()] || 'application/octet-stream',
+          'Cache-Control': 'public, max-age=31536000, immutable',
+          ETag: etag
+        };
+        if (req.headers['if-none-match'] === etag) {
+          res.writeHead(304, headers);
+          return res.end();
+        }
+        res.writeHead(200, headers);
         return fs.createReadStream(filePath).pipe(res);
       }
 
@@ -239,7 +249,39 @@ async function getDefaultApp() {
 }
 
 const defaultHandler = async (req, res) => {
-  const app = await getDefaultApp();
+  let app = await getDefaultApp();
+  if (process.env.NODE_ENV !== 'test' && canSyncToCloud() && req.method !== 'OPTIONS') {
+    try {
+      const urlObj = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+      const pathname = urlObj.searchParams.get('__route') || urlObj.pathname;
+      const isApi = pathname.startsWith('/api/');
+      const isStaticDiscovery =
+        pathname === '/api/mobile/manifest' ||
+        pathname === '/api/v1/mobile/manifest' ||
+        pathname === '/api/setup' ||
+        pathname === '/api/v1/setup' ||
+        pathname.startsWith('/api/storage/remote/');
+
+      if (isApi && !isStaticDiscovery) {
+        const isMutation = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method);
+        const isPriorityRead =
+          pathname.endsWith('/me') ||
+          pathname.endsWith('/lists') ||
+          pathname.endsWith('/products') ||
+          pathname.endsWith('/dashboard') ||
+          pathname.endsWith('/economy');
+        const freshness = await checkRemoteSnapshotNewer(app.ctx, {
+          force: isMutation,
+          minIntervalMs: isMutation ? 0 : isPriorityRead ? 300 : 1200
+        });
+        if (freshness && freshness.stale) {
+          app = await reloadDefaultAppFromCloud();
+        }
+      }
+    } catch (err) {
+      console.error('[Hifa Cloud Sync] Aviso comprobando frescura remota:', err.message);
+    }
+  }
   return app.handler(req, res);
 };
 

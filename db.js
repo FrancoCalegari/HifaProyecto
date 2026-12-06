@@ -541,7 +541,13 @@ function initDb(customDataDir) {
       `).run(safeName, `/uploads/${safeName}`, remoteFileId, remoteUrl, mimeType, buffer.length);
     } catch (_) {}
 
-    return { url: fileUrl, localUrl: `/uploads/${safeName}`, remote: remoteResult };
+    return {
+      url: fileUrl,
+      localUrl: `/uploads/${safeName}`,
+      mimeType,
+      size: buffer.length,
+      remote: remoteResult
+    };
   }
 
   async function generateAiPlans(coupleContext) {

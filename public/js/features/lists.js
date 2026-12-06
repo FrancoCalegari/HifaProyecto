@@ -1,6 +1,6 @@
 import { api } from '../core/api.js';
 import { escapeHtml, formatMoney } from '../core/utils.js';
-import { fileToUploadedUrl, filesToUploadedMedia } from '../core/upload.js';
+import { fileToUploadedUrl, filesToUploadedMedia, fileToCompressedDataUrl } from '../core/upload.js';
 
 /* ================= LISTAS Y COMPRAS + CATÁLOGO DE PRODUCTOS ================= */
 
@@ -1085,8 +1085,12 @@ export default {
 
       const images = [];
       for (const f of allFiles.slice(0, 5)) {
-        const dataUrl = await fileToDataUrl(f);
-        images.push({ filename: f.name, mimeType: f.type || 'image/jpeg', dataUrl });
+        const processed = await fileToCompressedDataUrl(f, { profile: 'product' });
+        images.push({
+          filename: processed.filename,
+          mimeType: processed.mimeType || 'image/jpeg',
+          dataUrl: processed.dataUrl
+        });
       }
 
       const res = await api('/api/products/ai-scan', {
@@ -1346,7 +1350,7 @@ export default {
 
         let imageUrl = data.existing_image_url || '';
         if (mainFileInput?.files?.length) {
-          imageUrl = await fileToUploadedUrl(mainFileInput);
+          imageUrl = await fileToUploadedUrl(mainFileInput, { profile: 'product' });
         }
 
         let extraImages = [];
@@ -1356,7 +1360,7 @@ export default {
           extraImages = [];
         }
         if (extraFilesInput?.files?.length) {
-          const uploadedExtra = await filesToUploadedMedia(extraFilesInput);
+          const uploadedExtra = await filesToUploadedMedia(extraFilesInput, { profile: 'product' });
           extraImages = [...extraImages, ...uploadedExtra.map(m => m.url)];
         }
 

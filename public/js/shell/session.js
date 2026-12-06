@@ -164,7 +164,7 @@ export function initAuth() {
     try {
       const fd = new FormData(e.target);
       const payload = Object.fromEntries(fd.entries());
-      const avatarUrl = await fileToUploadedUrl(document.getElementById('reg-avatar-file'));
+      const avatarUrl = await fileToUploadedUrl(document.getElementById('reg-avatar-file'), { profile: 'avatar' });
       if (avatarUrl) payload.avatar_url = avatarUrl;
       const res = await api('/api/auth/register', { method: 'POST', body: payload });
       state.token = res.token;

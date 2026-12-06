@@ -101,7 +101,7 @@ export default {
   },
   forms: {
     'form-user-settings': async (ctx, data, form) => {
-      const avatarUrl = await fileToUploadedUrl(document.getElementById('set-avatar-file'));
+      const avatarUrl = await fileToUploadedUrl(document.getElementById('set-avatar-file'), { profile: 'avatar' });
       const payload = {
         ...data,
         notifications_enabled: form.querySelector('[name="notifications_enabled"]').checked

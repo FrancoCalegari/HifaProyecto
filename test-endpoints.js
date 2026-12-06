@@ -125,9 +125,17 @@ async function runEndpointAudit() {
         filename: 'pixel.png',
         dataUrl: `data:image/png;base64,${tinyPngB64}`
       }, t1);
-      expect(up1.status === 200 && up1.data?.url, `dataUrl upload failed: ${up1.status}`);
+      expect(
+        up1.status === 200 && up1.data?.url && up1.data?.mimeType === 'image/png' && up1.data?.size > 0,
+        `dataUrl upload failed: ${up1.status}`
+      );
       const getUp = await callApi(up1.data.url);
-      expect(getUp.status === 200, `GET uploaded file failed: ${getUp.status}`);
+      expect(
+        getUp.status === 200 &&
+          getUp.headers.get('cache-control') === 'public, max-age=31536000, immutable' &&
+          Boolean(getUp.headers.get('etag')),
+        `GET uploaded file failed or missing cache headers: ${getUp.status}`
+      );
 
       // Also test Android spec format { filename, mimeType, base64 }
       const up2 = await callApi('/api/upload', 'POST', {
@@ -169,7 +177,13 @@ async function runEndpointAudit() {
 
     await check('Me/Settings', 'GET /api/me & PUT /api/settings/user (update + duplicate email conflict + cold token)', async () => {
       const me = await callApi('/api/me', 'GET', null, t1);
-      expect(me.status === 200 && me.data?.partner?.id, `GET /api/me failed`);
+      expect(
+        me.status === 200 &&
+          me.data?.partner?.id &&
+          typeof me.data?.unreadNotifications === 'number' &&
+          me.headers.get('cache-control') === 'no-store, no-cache, must-revalidate',
+        'GET /api/me failed or missing unreadNotifications/no-store header'
+      );
 
       const setOk = await callApi('/api/settings/user', 'PUT', { theme: 'dark', currency: 'USD' }, t1);
       expect(setOk.status === 200 && setOk.data?.user?.theme === 'dark', `PUT /api/settings/user failed`);
@@ -191,7 +205,8 @@ async function runEndpointAudit() {
     });
 
     await check('Profile/Dashboard', 'PUT /api/couple/profile & GET /api/dashboard', async () => {
-      await callApi('/api/couple/profile', 'PUT', { relationship_start: '2024-01-01', my_tastes: { favorite_food: 'Pizza' } }, t1);
+      const prof1 = await callApi('/api/couple/profile', 'PUT', { relationship_start: '2024-01-01', my_tastes: { favorite_food: 'Pizza' } }, t1);
+      expect(prof1.status === 200 && prof1.data?.user?.tastes?.favorite_food === 'Pizza' && prof1.data?.couple?.relationship_start === '2024-01-01', 'PUT /api/couple/profile payload incomplete');
       const locked = await callApi('/api/dashboard', 'GET', null, t1);
       expect(locked.status === 403, `Expected 403 before partner finishes, got ${locked.status}`);
       await callApi('/api/couple/profile', 'PUT', { relationship_start: '2024-01-01', my_tastes: { favorite_food: 'Sushi' } }, t2);

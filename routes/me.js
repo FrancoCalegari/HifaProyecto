@@ -33,11 +33,14 @@ module.exports = async function handle(c) {
           setup_completed: rawCfg.setup_completed
         };
 
+    const unreadNotifications = notifications.filter(n => !n.read).length;
+
     return send(200, {
       user,
       partner,
       couple,
       notifications,
+      unreadNotifications,
       config: safeCfg
     });
   }

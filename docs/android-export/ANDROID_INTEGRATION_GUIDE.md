@@ -146,6 +146,8 @@ class AuthInterceptor(private val tokenProvider: () -> String?) : Interceptor {
 | `DELETE` | `/api/v1/lists/:id` | Bearer | Eliminar lista |
 | `PUT` | `/api/v1/list-items/:id` | Bearer | Actualizar ítem o marcar comprado |
 | `DELETE` | `/api/v1/list-items/:id` | Bearer | Eliminar ítem |
+| `POST` | `/api/v1/lists/import-keep/preview` | Bearer | Previsualizar lista desde texto, JSON Takeout o PDF de Google Keep |
+| `POST` | `/api/v1/lists/import-keep/commit` | Bearer | Importar ítems previsualizados hacia una o varias listas |
 | `GET` | `/api/v1/products` | Bearer | Listar catálogo de productos (propios y públicos) |
 | `GET` | `/api/v1/products/lookup?barcode=...` | Bearer | Buscar producto por código de barras/SKU |
 | `POST` | `/api/v1/products` | Bearer | Crear producto (imagen, pack, categoría, SKU, público/privado) |

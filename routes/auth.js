@@ -131,9 +131,6 @@ module.exports = async function handle(c) {
     }
     const token = createSessionToken(foundUser);
     activeDb.prepare('INSERT INTO sessions (token, user_id) VALUES (?, ?)').run(token, foundUser.id);
-    if (activeCtx !== ctx && typeof activeCtx.scheduleDbSync === 'function') {
-      activeCtx.scheduleDbSync(process.env.VERCEL ? 300 : 2500);
-    }
     delete foundUser.password_hash;
     foundUser.tastes = safeJson(foundUser.tastes_json, {});
     return send(200,

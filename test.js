@@ -910,6 +910,18 @@ async function runTests() {
         assert.equal(r1.ok, true);
         assert.equal(r2.ok, true);
         assert.equal(uploadCount, 2);
+
+        // Detección de snapshot remoto más nuevo entre contenedores Vercel (evita respuestas viejas en Android)
+        cloudSyncMod.__resetRemoteStateForTests();
+        const freshCheck1 = await cloudSyncMod.checkRemoteSnapshotNewer(syncCtx, { force: true });
+        assert.equal(freshCheck1.stale, false);
+        global.fetch = async () => ({
+          ok: true,
+          json: async () => ({ files: [{ id: 999, original_name: 'hifa_production.db' }] })
+        });
+        const freshCheck2 = await cloudSyncMod.checkRemoteSnapshotNewer(syncCtx, { force: true });
+        assert.equal(freshCheck2.stale, true);
+        assert.equal(freshCheck2.remoteFileId, 999);
       } finally {
         global.fetch = origFetchSync;
       }
@@ -1083,6 +1095,64 @@ Jabón de manos`;
       body: JSON.stringify({ pdfBase64: Buffer.from('NOT_A_PDF').toString('base64') })
     });
     assert.equal(invalidPdfRes.status, 400);
+
+    // 23. Verificación de actualizaciones de cuentas hacia clientes Android (/api/v1/me, /settings/user, /couple/profile, Cache-Control)
+    const v1ProfilePut = await req('/api/v1/settings/user', 'PUT', {
+      first_name: 'FrancoAndroid',
+      currency: 'USD'
+    }, u1.token);
+    assert.equal(v1ProfilePut.ok, true);
+    assert.equal(v1ProfilePut.user.first_name, 'FrancoAndroid');
+
+    const v1MeRes = await fetch(`${baseUrl}/api/v1/me`, {
+      headers: { Authorization: `Bearer ${u1.token}` }
+    });
+    assert.equal(v1MeRes.status, 200);
+    assert.equal(v1MeRes.headers.get('cache-control'), 'no-store, no-cache, must-revalidate');
+    const v1MeData = await v1MeRes.json();
+    assert.equal(v1MeData.user.first_name, 'FrancoAndroid');
+    assert.equal(v1MeData.user.currency, 'USD');
+    assert.equal(typeof v1MeData.unreadNotifications, 'number');
+
+    const v1PartnerMe = await req('/api/v1/me', 'GET', null, u2.token);
+    assert.equal(v1PartnerMe.partner.first_name, 'FrancoAndroid');
+
+    const v1CoupleProf = await req('/api/v1/couple/profile', 'PUT', {
+      relationship_start: '2024-02-14',
+      my_tastes: { music: 'Rock' }
+    }, u1.token);
+    assert.equal(v1CoupleProf.ok, true);
+    assert.equal(v1CoupleProf.user.tastes.music, 'Rock');
+    assert.equal(v1CoupleProf.couple.relationship_start, '2024-02-14');
+
+    // 24. Optimización de imágenes WebP, metadatos de subida y caché HTTP inmutable (ETag / 304)
+    const tinyPngB64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    const webpUpload = await req('/api/v1/upload', 'POST', {
+      filename: 'recuerdo.webp',
+      mimeType: 'image/webp',
+      dataUrl: `data:image/webp;base64,${tinyPngB64}`
+    }, u1.token);
+    assert.equal(webpUpload.mimeType, 'image/webp');
+    assert.ok(webpUpload.size > 0);
+    assert.ok(webpUpload.url.endsWith('.webp'));
+
+    const imgResp1 = await fetch(`${baseUrl}${webpUpload.url}`);
+    assert.equal(imgResp1.status, 200);
+    assert.equal(imgResp1.headers.get('cache-control'), 'public, max-age=31536000, immutable');
+    assert.equal(imgResp1.headers.get('content-type'), 'image/webp');
+    const etag = imgResp1.headers.get('etag');
+    assert.ok(etag);
+
+    const imgResp304 = await fetch(`${baseUrl}${webpUpload.url}`, {
+      headers: { 'If-None-Match': etag }
+    });
+    assert.equal(imgResp304.status, 304);
+
+    const remote304 = await fetch(`${baseUrl}/api/storage/remote/99999`, {
+      headers: { 'If-None-Match': '"sw-99999"' }
+    });
+    assert.equal(remote304.status, 304);
+    assert.equal(remote304.headers.get('cache-control'), 'public, max-age=31536000, immutable');
 
     console.log('✓ Todos los tests de Fase 1, Fase 2, Herramientas, Vercel Serverless, Backups y SpiderWebAPI pasaron correctamente.');
   } finally {

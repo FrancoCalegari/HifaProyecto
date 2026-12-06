@@ -37,7 +37,23 @@ module.exports = async function handle(c) {
       );
     }
 
-    return send(200, { ok: true, profiles_ready: partnerDone });
+    const updatedUser = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id);
+    if (updatedUser) {
+      delete updatedUser.password_hash;
+      updatedUser.tastes = safeJson(updatedUser.tastes_json, {});
+    }
+    const updatedCouple = db.prepare('SELECT * FROM couples WHERE id = ?').get(coupleId);
+    if (updatedCouple) {
+      updatedCouple.shared_info = safeJson(updatedCouple.shared_info_json, {});
+      updatedCouple.menstrual_data = safeJson(updatedCouple.menstrual_data_json, {});
+    }
+
+    return send(200, {
+      ok: true,
+      profiles_ready: partnerDone,
+      user: updatedUser,
+      couple: updatedCouple
+    });
   }
 
   return false;
