@@ -14,16 +14,54 @@ let keepImportPreview = null;
 let keepPreviewFilter = 'all'; // 'all' | 'included' | 'skipped'
 
 const DEFAULT_CATEGORIES = [
+  'Frutas y verduras',
   'Almacén',
   'Bebidas',
   'Lácteos',
   'Limpieza',
-  'Carnicería / Verdulería',
+  'Carnicería',
   'Panadería / Snacks',
   'Farmacia / Cuidado',
   'Hogar',
   'General'
 ];
+
+const QUICK_PRODUCT_SECTIONS = [
+  { key: '', label: 'Todos', icon: 'fa-border-all' },
+  { key: 'Frutas y verduras', label: 'Frutas y verduras', icon: 'fa-apple-whole' },
+  { key: 'Almacén', label: 'Almacén', icon: 'fa-jar' },
+  { key: 'Lácteos', label: 'Lácteos', icon: 'fa-cheese' },
+  { key: 'Limpieza', label: 'Limpieza', icon: 'fa-pump-soap' },
+  { key: 'Carnicería', label: 'Carnicería', icon: 'fa-drumstick-bite' },
+  { key: 'Bebidas', label: 'Bebidas', icon: 'fa-bottle-water' }
+];
+
+function normalizeSearchStr(val) {
+  return String(val || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+function findProductSuggestions(query) {
+  const q = normalizeSearchStr(query);
+  if (!q) return [];
+  const scored = [];
+  for (const p of cachedProducts) {
+    const nameN = normalizeSearchStr(p.name);
+    const catN = normalizeSearchStr(p.category);
+    const bcN = normalizeSearchStr(p.barcode);
+    const descN = normalizeSearchStr(p.description);
+    let score = -1;
+    if (nameN.startsWith(q)) score = 0;
+    else if (nameN.includes(q)) score = 1;
+    else if (catN.includes(q) || bcN.includes(q) || descN.includes(q)) score = 2;
+    if (score >= 0) scored.push({ score, p });
+  }
+  scored.sort((a, b) => a.score - b.score || a.p.name.localeCompare(b.p.name));
+  return scored.slice(0, 7).map(s => s.p);
+}
 
 function fileToDataUrl(file) {
   return new Promise((resolve, reject) => {
@@ -94,8 +132,14 @@ function renderListCardInner(l) {
     </div>
     <p class="text-muted">Total estimado: <strong>${formatMoney(l.totalPrice)}</strong> · Comprado: <strong class="text-ok">${formatMoney(l.checkedPrice)}</strong></p>
 
-    <form id="form-add-list-item-${l.id}" class="form-add-list-item list-item-form-grid" data-list-id="${l.id}">
-      <input type="text" name="name" placeholder="Producto / ítem *" aria-label="Nombre del ítem" required>
+    <form id="form-add-list-item-${l.id}" class="form-add-list-item list-item-form-grid" data-list-id="${l.id}" autocomplete="off">
+      <div class="list-item-name-wrap">
+        <input type="text" name="name" placeholder="Producto / ítem * (busca o escribe libre)" aria-label="Nombre del ítem" autocomplete="off" required>
+        <input type="hidden" name="product_id" value="">
+        <input type="hidden" name="category" value="">
+        <div class="list-item-linked-pill" data-linked-pill="${l.id}" hidden></div>
+        <div class="list-item-suggest-popover" data-suggest-popover="${l.id}" role="listbox" aria-label="Coincidencias de productos" hidden></div>
+      </div>
       <input type="number" name="price" step="0.01" min="0" placeholder="Precio" aria-label="Precio">
       <input type="text" name="quantity" value="1" placeholder="Cant." aria-label="Cantidad">
       <button type="submit" class="btn btn-primary" aria-label="Agregar ítem"><i class="fa-solid fa-plus"></i></button>
@@ -125,7 +169,9 @@ function renderListCardInner(l) {
                   <label style="display:flex; align-items:center; gap:0.6rem; cursor:pointer; font-weight:400; flex:1; min-width:0;">
                     <input type="checkbox" data-action="toggle-list-item" data-id="${item.id}" data-list-id="${l.id}" ${item.checked ? 'checked' : ''}>
                     <span style="overflow-wrap:anywhere; ${item.checked ? 'text-decoration:line-through; opacity:0.6;' : ''}">
+                      ${item.product_image_url ? `<img src="${escapeHtml(item.product_image_url)}" alt="" class="list-item-mini-thumb" loading="lazy">` : ''}
                       <strong>${escapeHtml(item.name)}</strong> (${escapeHtml(item.quantity)}) — ${formatMoney(item.price)}
+                      ${item.product_id ? `<span class="badge badge-success list-item-prod-badge" title="Relacionado con producto: ${escapeHtml(item.product_name || item.name)}"><i class="fa-solid fa-link"></i> Producto</span>` : ''}
                       ${item.category ? `<span class="badge list-item-cat-badge">${escapeHtml(item.category)}</span>` : ''}
                     </span>
                   </label>
@@ -183,11 +229,25 @@ function findListAndItem(itemId, listIdHint = null) {
 
 function getFilteredProducts() {
   const q = productFilterText.trim().toLowerCase();
-  const cat = productFilterCategory.trim().toLowerCase();
+  const cat = normalizeSearchStr(productFilterCategory);
   return cachedProducts.filter(p => {
     if (productFilterVisibility === 'mine' && !p.can_edit) return false;
     if (productFilterVisibility === 'public' && p.visibility !== 'public') return false;
-    if (cat && String(p.category || '').toLowerCase() !== cat) return false;
+    if (cat) {
+      const pCat = normalizeSearchStr(p.category || '');
+      if (cat === 'frutas y verduras') {
+        const isProduce =
+          pCat === 'frutas y verduras' ||
+          pCat === 'feria' ||
+          pCat === 'verduleria' ||
+          pCat === 'carniceria / verduleria' ||
+          pCat.includes('fruta') ||
+          pCat.includes('verdur');
+        if (!isProduce) return false;
+      } else if (pCat !== cat) {
+        return false;
+      }
+    }
     if (q) {
       const hay = `${p.name} ${p.description} ${p.category} ${p.barcode}`.toLowerCase();
       if (!hay.includes(q)) return false;
@@ -284,15 +344,23 @@ function renderProductsGrid() {
 
 function refreshCategoryFilterOptions() {
   const select = document.getElementById('prod-filter-category');
-  if (!select) return;
   const cats = Array.from(
-    new Set(cachedProducts.map(p => String(p.category || '').trim()).filter(Boolean))
+    new Set([
+      'Frutas y verduras',
+      ...cachedProducts.map(p => String(p.category || '').trim()).filter(Boolean)
+    ])
   ).sort((a, b) => a.localeCompare(b));
   const current = productFilterCategory;
-  select.innerHTML = [
-    '<option value="">Todas las categorías</option>',
-    ...cats.map(c => `<option value="${escapeHtml(c)}" ${c === current ? 'selected' : ''}>${escapeHtml(c)}</option>`)
-  ].join('');
+  if (select) {
+    select.innerHTML = [
+      '<option value="">Todas las categorías</option>',
+      ...cats.map(c => `<option value="${escapeHtml(c)}" ${c.toLowerCase() === current.toLowerCase() ? 'selected' : ''}>${escapeHtml(c)}</option>`)
+    ].join('');
+  }
+  document.querySelectorAll('[data-action="filter-product-section"]').forEach(btn => {
+    const active = normalizeSearchStr(btn.dataset.section || '') === normalizeSearchStr(current);
+    btn.classList.toggle('btn-primary', active);
+  });
 }
 
 function setSubTab(mode) {
@@ -615,6 +683,14 @@ async function renderListsTab(container, ctx) {
           </div>
         </div>
 
+        <div class="products-section-pills" role="group" aria-label="Apartados de productos">
+          ${QUICK_PRODUCT_SECTIONS.map(
+            sec => `<button type="button" class="btn btn-sm ${normalizeSearchStr(productFilterCategory) === normalizeSearchStr(sec.key) ? 'btn-primary' : ''}" data-action="filter-product-section" data-section="${escapeHtml(sec.key)}">
+              <i class="fa-solid ${sec.icon}"></i> ${escapeHtml(sec.label)}
+            </button>`
+          ).join('')}
+        </div>
+
         <div class="products-filters-grid">
           <div class="field" style="margin:0;">
             <label for="prod-search-input">Buscar producto o código/SKU</label>
@@ -660,7 +736,14 @@ async function renderListsTab(container, ctx) {
         </div>
         <div class="field">
           <label for="edit-item-category">Sección / Categoría (opcional)</label>
-          <input type="text" id="edit-item-category" name="category" placeholder="Ej: Limpieza, Feria, Fríos comida">
+          <input type="text" id="edit-item-category" name="category" placeholder="Ej: Limpieza, Frutas y verduras, Fríos comida">
+        </div>
+        <input type="hidden" id="edit-item-product-id" name="product_id">
+        <div id="edit-item-linked-wrap" class="stat-box" style="padding:0.55rem 0.75rem; margin-bottom:0.5rem;" hidden>
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem;">
+            <small><i class="fa-solid fa-link text-ok"></i> Relacionado con: <strong id="edit-item-linked-name"></strong></small>
+            <button type="button" class="btn btn-sm" id="btn-unlink-edit-item">Desvincular</button>
+          </div>
         </div>
         <div style="display:flex; justify-content:flex-end; gap:0.5rem; margin-top:1rem;">
           <button type="button" class="btn" data-action="close-edit-item-dialog" id="btn-close-edit-item">Cancelar</button>
@@ -872,7 +955,152 @@ Huevos. 3 maple"></textarea>
 
   document.getElementById('prod-filter-category')?.addEventListener('change', e => {
     productFilterCategory = e.target.value || '';
+    refreshCategoryFilterOptions();
     renderProductsGrid();
+  });
+
+  document.getElementById('btn-unlink-edit-item')?.addEventListener('click', () => {
+    const pidEl = document.getElementById('edit-item-product-id');
+    const wrapEl = document.getElementById('edit-item-linked-wrap');
+    if (pidEl) pidEl.value = '';
+    if (wrapEl) wrapEl.hidden = true;
+  });
+
+  // Buscador emergente de productos al crear un nuevo ítem en cualquier lista
+  const hideAllSuggestPopovers = () => {
+    document.querySelectorAll('.list-item-suggest-popover').forEach(el => {
+      el.hidden = true;
+    });
+  };
+
+  const renderSuggestPopoverForForm = form => {
+    const listId = form?.dataset?.listId;
+    const nameInput = form?.querySelector('input[name="name"]');
+    const popover = form?.querySelector(`[data-suggest-popover="${listId}"]`);
+    if (!popover || !nameInput) return;
+
+    const query = nameInput.value || '';
+    const matches = findProductSuggestions(query);
+    if (matches.length === 0) {
+      popover.hidden = true;
+      popover.innerHTML = '';
+      return;
+    }
+
+    popover.innerHTML = `
+      ${matches
+        .map(
+          (p, idx) => `<button type="button" class="list-suggest-option ${idx === 0 ? 'is-active' : ''}" role="option" data-suggest-pick="${p.id}" data-list-id="${listId}">
+            ${p.image_url ? `<img src="${escapeHtml(p.image_url)}" alt="" class="list-suggest-thumb">` : '<span class="list-suggest-thumb list-suggest-thumb-empty"><i class="fa-solid fa-box-open"></i></span>'}
+            <span class="list-suggest-meta">
+              <strong>${escapeHtml(p.name)}</strong>
+              <small class="text-muted">${escapeHtml(p.category || 'General')} · ${escapeHtml(p.quantity || '1')}</small>
+            </span>
+            <strong class="list-suggest-price">${formatMoney(p.price)}</strong>
+          </button>`
+        )
+        .join('')}
+      <div class="list-suggest-hint">Elige un producto para vincularlo o sigue escribiendo para guardar como texto plano.</div>
+    `;
+    popover.hidden = false;
+  };
+
+  const applyProductSelectionToForm = (form, prod) => {
+    const listId = form?.dataset?.listId;
+    const nameInput = form?.querySelector('input[name="name"]');
+    const priceInput = form?.querySelector('input[name="price"]');
+    const qtyInput = form?.querySelector('input[name="quantity"]');
+    const pidInput = form?.querySelector('input[name="product_id"]');
+    const catInput = form?.querySelector('input[name="category"]');
+    const pill = form?.querySelector(`[data-linked-pill="${listId}"]`);
+    const popover = form?.querySelector(`[data-suggest-popover="${listId}"]`);
+
+    if (nameInput) {
+      nameInput.value = prod.name;
+      nameInput.dataset.linkedProdName = prod.name;
+    }
+    if (priceInput) priceInput.value = Number(prod.price || 0);
+    if (qtyInput) qtyInput.value = prod.quantity || '1';
+    if (pidInput) pidInput.value = String(prod.id);
+    if (catInput) catInput.value = prod.category && prod.category !== 'General' ? prod.category : '';
+    if (pill) {
+      pill.innerHTML = `<i class="fa-solid fa-link"></i> Producto vinculado <button type="button" class="list-unlink-mini" data-unlink-form="${listId}" aria-label="Desvincular producto">×</button>`;
+      pill.hidden = false;
+    }
+    if (popover) popover.hidden = true;
+  };
+
+  const clearLinkedProductInForm = form => {
+    const listId = form?.dataset?.listId;
+    const nameInput = form?.querySelector('input[name="name"]');
+    const pidInput = form?.querySelector('input[name="product_id"]');
+    const catInput = form?.querySelector('input[name="category"]');
+    const pill = form?.querySelector(`[data-linked-pill="${listId}"]`);
+    if (nameInput) delete nameInput.dataset.linkedProdName;
+    if (pidInput) pidInput.value = '';
+    if (catInput) catInput.value = '';
+    if (pill) {
+      pill.hidden = true;
+      pill.innerHTML = '';
+    }
+  };
+
+  const listsGrid = document.getElementById('lists-grid');
+  listsGrid?.addEventListener('input', e => {
+    const nameInput = e.target.closest('.form-add-list-item input[name="name"]');
+    if (!nameInput) return;
+    const form = nameInput.closest('.form-add-list-item');
+    if (!form) return;
+    if (nameInput.dataset.linkedProdName && nameInput.value.trim().toLowerCase() !== nameInput.dataset.linkedProdName.toLowerCase()) {
+      clearLinkedProductInForm(form);
+    }
+    renderSuggestPopoverForForm(form);
+  });
+
+  listsGrid?.addEventListener('keydown', e => {
+    const nameInput = e.target.closest('.form-add-list-item input[name="name"]');
+    if (!nameInput) return;
+    const form = nameInput.closest('.form-add-list-item');
+    const popover = form?.querySelector('.list-item-suggest-popover');
+    if (!popover || popover.hidden) return;
+    const opts = Array.from(popover.querySelectorAll('.list-suggest-option'));
+    if (opts.length === 0) return;
+
+    const currentIdx = opts.findIndex(o => o.classList.contains('is-active'));
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      opts.forEach(o => o.classList.remove('is-active'));
+      opts[(currentIdx + 1) % opts.length].classList.add('is-active');
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      opts.forEach(o => o.classList.remove('is-active'));
+      opts[(currentIdx - 1 + opts.length) % opts.length].classList.add('is-active');
+    } else if (e.key === 'Escape') {
+      popover.hidden = true;
+    }
+  });
+
+  listsGrid?.addEventListener('mousedown', e => {
+    const pickBtn = e.target.closest('[data-suggest-pick]');
+    if (!pickBtn) return;
+    e.preventDefault();
+    const prodId = Number(pickBtn.dataset.suggestPick);
+    const form = pickBtn.closest('.form-add-list-item');
+    const prod = cachedProducts.find(p => Number(p.id) === prodId);
+    if (form && prod) applyProductSelectionToForm(form, prod);
+  });
+
+  listsGrid?.addEventListener('click', e => {
+    const unlinkBtn = e.target.closest('[data-unlink-form]');
+    if (!unlinkBtn) return;
+    const form = unlinkBtn.closest('.form-add-list-item');
+    if (form) clearLinkedProductInForm(form);
+  });
+
+  document.addEventListener('click', e => {
+    if (!e.target.closest('.list-item-name-wrap')) {
+      hideAllSuggestPopovers();
+    }
   });
 
   document.getElementById('prod-barcode')?.addEventListener('keydown', e => {
@@ -990,6 +1218,11 @@ export default {
   actions: {
     'switch-lists-tab': (_ctx, el) => {
       setSubTab(el.dataset.tabMode);
+    },
+    'filter-product-section': (_ctx, el) => {
+      productFilterCategory = el.dataset.section || '';
+      refreshCategoryFilterOptions();
+      renderProductsGrid();
     },
     'open-import-keep': () => {
       syncKeepTargetControls();
@@ -1232,6 +1465,18 @@ export default {
       document.getElementById('edit-item-qty').value = item.quantity || '1';
       const catEl = document.getElementById('edit-item-category');
       if (catEl) catEl.value = item.category || '';
+      const pidEl = document.getElementById('edit-item-product-id');
+      const wrapEl = document.getElementById('edit-item-linked-wrap');
+      const nameEl = document.getElementById('edit-item-linked-name');
+      if (pidEl) pidEl.value = item.product_id || '';
+      if (wrapEl && nameEl) {
+        if (item.product_id) {
+          nameEl.textContent = item.product_name || item.name || `#${item.product_id}`;
+          wrapEl.hidden = false;
+        } else {
+          wrapEl.hidden = true;
+        }
+      }
       dialog.showModal();
     },
     'delete-list-item': async (ctx, el) => {
@@ -1299,7 +1544,8 @@ export default {
           body: {
             name,
             price: data.price,
-            quantity: data.quantity
+            quantity: data.quantity,
+            ...(data.product_id ? { product_id: Number(data.product_id), category: data.category || '' } : {})
           }
         });
         const list = cachedLists.find(l => Number(l.id) === listId);
@@ -1310,7 +1556,9 @@ export default {
         } else {
           await ctx.refresh();
         }
-        ctx.showStatus(`"${name}" agregado a la lista.`);
+        ctx.showStatus(
+          data.product_id ? `"${name}" agregado y vinculado al catálogo.` : `"${name}" agregado a la lista.`
+        );
       } finally {
         if (submitBtn) submitBtn.disabled = false;
       }
@@ -1324,7 +1572,8 @@ export default {
           name: data.name,
           price: Number(data.price || 0),
           quantity: data.quantity,
-          category: data.category || ''
+          category: data.category || '',
+          product_id: data.product_id ? Number(data.product_id) : null
         }
       });
       if (dialog && typeof dialog.close === 'function') {

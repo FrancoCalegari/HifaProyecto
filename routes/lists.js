@@ -11,12 +11,32 @@ function computeListTotals(db, listId, coupleId) {
   };
 }
 
+const ITEM_WITH_PRODUCT_SELECT = `
+  SELECT li.*,
+         p.name AS product_name,
+         p.image_url AS product_image_url,
+         p.category AS product_category,
+         p.barcode AS product_barcode
+  FROM list_items li
+  LEFT JOIN products p ON p.id = li.product_id
+`;
+
+function resolveAccessibleProduct(db, rawProductId, coupleId) {
+  const pid = Number(rawProductId);
+  if (!Number.isInteger(pid) || pid <= 0) return null;
+  return db
+    .prepare("SELECT id, name, category, image_url, barcode FROM products WHERE id = ? AND (couple_id = ? OR visibility = 'public')")
+    .get(pid, coupleId) || null;
+}
+
 module.exports = async function handle(c) {
   const { req, apiPath, db, user, coupleId, send } = c;
 
   if (apiPath === '/api/lists' && req.method === 'GET') {
     const lists = db.prepare('SELECT * FROM lists WHERE couple_id = ? ORDER BY id ASC').all(coupleId);
-    const items = db.prepare('SELECT * FROM list_items WHERE couple_id = ? ORDER BY checked ASC, id ASC').all(coupleId);
+    const items = db
+      .prepare(`${ITEM_WITH_PRODUCT_SELECT} WHERE li.couple_id = ? ORDER BY li.checked ASC, li.id ASC`)
+      .all(coupleId);
     for (const l of lists) {
       l.items = items.filter(i => i.list_id === l.id);
       l.totalPrice = l.items.reduce((acc, i) => acc + Number(i.price || 0), 0);
@@ -52,14 +72,20 @@ module.exports = async function handle(c) {
     const parsedPrice = Number(body.price);
     const price = Number.isFinite(parsedPrice) && parsedPrice >= 0 ? parsedPrice : 0;
     const quantity = String(body.quantity ?? '1').trim() || '1';
-    const productId = body.product_id ? Number(body.product_id) : null;
-    const category = String(body.category || '').trim();
+    const linkedProduct = body.product_id ? resolveAccessibleProduct(db, body.product_id, coupleId) : null;
+    const productId = linkedProduct ? linkedProduct.id : null;
+    const category =
+      body.category !== undefined && String(body.category || '').trim()
+        ? String(body.category).trim()
+        : linkedProduct?.category && linkedProduct.category !== 'General'
+          ? linkedProduct.category
+          : '';
 
     const info = db
       .prepare('INSERT INTO list_items (list_id, couple_id, name, price, quantity, created_by, product_id, category) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
       .run(listId, coupleId, name, price, quantity, user.id, productId, category);
 
-    const item = db.prepare('SELECT * FROM list_items WHERE id = ?').get(Number(info.lastInsertRowid));
+    const item = db.prepare(`${ITEM_WITH_PRODUCT_SELECT} WHERE li.id = ?`).get(Number(info.lastInsertRowid));
     const listTotals = computeListTotals(db, listId, coupleId);
 
     return send(201, { id: item.id, item, listTotals });
@@ -93,17 +119,27 @@ module.exports = async function handle(c) {
     const quantity = body.quantity !== undefined ? String(body.quantity ?? '1').trim() || '1' : existing.quantity;
     const checked = body.checked !== undefined ? (body.checked ? 1 : 0) : existing.checked;
     const category = body.category !== undefined ? String(body.category || '').trim() : (existing.category || '');
+    let productId = existing.product_id ?? null;
+    if (body.product_id !== undefined) {
+      if (body.product_id === null || body.product_id === '' || Number(body.product_id) <= 0) {
+        productId = null;
+      } else {
+        const linked = resolveAccessibleProduct(db, body.product_id, coupleId);
+        if (linked) productId = linked.id;
+      }
+    }
 
-    db.prepare('UPDATE list_items SET name = ?, price = ?, quantity = ?, checked = ?, category = ? WHERE id = ? AND couple_id = ?').run(
+    db.prepare('UPDATE list_items SET name = ?, price = ?, quantity = ?, checked = ?, category = ?, product_id = ? WHERE id = ? AND couple_id = ?').run(
       name,
       price,
       quantity,
       checked,
       category,
+      productId,
       id,
       coupleId
     );
-    const updated = db.prepare('SELECT * FROM list_items WHERE id = ?').get(id);
+    const updated = db.prepare(`${ITEM_WITH_PRODUCT_SELECT} WHERE li.id = ?`).get(id);
     const listTotals = computeListTotals(db, updated.list_id, coupleId);
 
     return send(200, { ok: true, item: updated, listTotals });
@@ -282,7 +318,7 @@ module.exports = async function handle(c) {
     for (const lid of affectedListIds) {
       const l = db.prepare('SELECT * FROM lists WHERE id = ? AND couple_id = ?').get(lid, coupleId);
       if (!l) continue;
-      l.items = db.prepare('SELECT * FROM list_items WHERE list_id = ? AND couple_id = ? ORDER BY checked ASC, id ASC').all(lid, coupleId);
+      l.items = db.prepare(`${ITEM_WITH_PRODUCT_SELECT} WHERE li.list_id = ? AND li.couple_id = ? ORDER BY li.checked ASC, li.id ASC`).all(lid, coupleId);
       const totals = computeListTotals(db, lid, coupleId);
       l.totalPrice = totals.totalPrice;
       l.checkedPrice = totals.checkedPrice;

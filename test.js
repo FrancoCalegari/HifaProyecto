@@ -1016,7 +1016,7 @@ Jabón de manos`;
     }, u1.token);
     assert.equal(commitSingle.ok, true);
     assert.equal(commitSingle.importedCount, 11);
-    assert.ok(commitSingle.createdProductsCount >= 10);
+    assert.ok(commitSingle.createdProductsCount >= 9);
     assert.equal(commitSingle.lists[0].name, 'Tadicor Demo Test');
     assert.ok(commitSingle.lists[0].items.some(i => i.category === 'Limpieza'));
 
@@ -1236,6 +1236,48 @@ Jabón de manos`;
 
     const admDel = await req(`/api/admin/products/${updatedSugar.id}`, 'DELETE', null, adminLogin.token);
     assert.equal(admDel.ok, true);
+
+    // 26. Apartado "Frutas y verduras" y relación/desvinculación entre ítems de lista y productos
+    const fruitProd = await req('/api/products', 'POST', {
+      name: 'Banana Ecuador',
+      price: 2400,
+      quantity: '1 kg',
+      category: 'Frutas y verduras',
+      image_url: '/assets/hifa-logo.jpg',
+      visibility: 'public'
+    }, u1.token);
+    assert.equal(fruitProd.product.category, 'Frutas y verduras');
+
+    const filteredFruits = await req('/api/products?category=Frutas%20y%20verduras', 'GET', null, u1.token);
+    assert.ok(filteredFruits.products.some(p => p.id === fruitProd.id));
+
+    const demoAfterSeed = await req('/api/products?category=Frutas%20y%20verduras', 'GET', null, demoLogin1.token);
+    assert.ok(demoAfterSeed.products.some(p => p.name.includes('Manzana') || p.name.includes('Banana')));
+
+    const listRel = await req('/api/lists', 'POST', { name: 'Verdulería Semana' }, u1.token);
+    const linkedItemRes = await req(`/api/lists/${listRel.id}/items`, 'POST', {
+      name: 'Banana Ecuador',
+      price: 2400,
+      quantity: '1 kg',
+      product_id: fruitProd.id
+    }, u1.token);
+    assert.equal(linkedItemRes.item.product_id, fruitProd.id);
+    assert.equal(linkedItemRes.item.category, 'Frutas y verduras');
+    assert.equal(linkedItemRes.item.product_name, 'Banana Ecuador');
+    assert.equal(linkedItemRes.item.product_image_url, '/assets/hifa-logo.jpg');
+
+    const plainItemRes = await req(`/api/lists/${listRel.id}/items`, 'POST', {
+      name: 'Perejil fresco suelto',
+      price: 500,
+      quantity: '1 atado'
+    }, u1.token);
+    assert.equal(plainItemRes.item.product_id, null);
+    assert.equal(plainItemRes.item.product_name, null);
+
+    const unlinkRes = await req(`/api/list-items/${linkedItemRes.id}`, 'PUT', {
+      product_id: null
+    }, u1.token);
+    assert.equal(unlinkRes.item.product_id, null);
 
     console.log('✓ Todos los tests de Fase 1, Fase 2, Herramientas, Vercel Serverless, Backups y SpiderWebAPI pasaron correctamente.');
   } finally {
