@@ -468,6 +468,20 @@ async function runEndpointAudit() {
         const vr = await callApi(ep, 'GET', null, t1);
         expect(vr.status === 200, `Alias ${ep} failed with status ${vr.status}`);
       }
+
+      const prodEcon = await callApi('/api/admin/products-economy', 'GET', null, adminToken);
+      expect(prodEcon.status === 200 && prodEcon.data?.summary, 'GET /api/admin/products-economy failed');
+      const bulkAdm = await callApi('/api/admin/products/bulk', 'POST', {
+        rawText: 'nombre,precio,categoria\nPan Rallado Admin,1900,Almacén'
+      }, adminToken);
+      expect(bulkAdm.status === 201 && bulkAdm.data?.createdCount === 1, 'POST /api/admin/products/bulk failed');
+      const createdAdmProd = bulkAdm.data.productsEconomy.products.find(p => p.name === 'Pan Rallado Admin');
+      const adjAdm = await callApi('/api/admin/products/adjust-prices', 'POST', {
+        scope: 'admin', category: 'Almacén', percent: 10
+      }, adminToken);
+      expect(adjAdm.status === 200 && adjAdm.data.updatedCount >= 1, 'POST /api/admin/products/adjust-prices failed');
+      const delAdm = await callApi(`/api/admin/products/${createdAdmProd.id}`, 'DELETE', null, adminToken);
+      expect(delAdm.status === 200, 'DELETE /api/admin/products/:id failed');
     });
 
     console.log('\n=== AUDITORÍA DE ENDPOINTS DEL SISTEMA ===');

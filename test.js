@@ -1154,6 +1154,78 @@ Jabón de manos`;
     assert.equal(remote304.status, 304);
     assert.equal(remote304.headers.get('cache-control'), 'public, max-age=31536000, immutable');
 
+    // 25. Admin Dashboard: Economía global de productos + Carga masiva de catálogo público
+    const admForbidden = await fetch(`${baseUrl}/api/admin/products-economy`, {
+      headers: { Authorization: `Bearer ${u1.token}` }
+    });
+    assert.equal(admForbidden.status, 403);
+
+    const bulkCsv = [
+      'nombre,precio,cantidad,categoria,barcode,es_pack,descripcion',
+      'Azúcar Clásica 1kg,1500,1 kg,Almacén,779999000111,no,Azúcar refinada',
+      'Pack Gaseosa x6,10000,6 x 1.5L,Bebidas,779999000222,si,Pack ahorro familiar'
+    ].join('\n');
+
+    const bulkPreview = await req('/api/admin/products/bulk', 'POST', {
+      rawText: bulkCsv,
+      dryRun: true
+    }, adminLogin.token);
+    assert.equal(bulkPreview.ok, true);
+    assert.equal(bulkPreview.count, 2);
+
+    const bulkCommit = await req('/api/admin/products/bulk', 'POST', {
+      rawText: bulkCsv,
+      upsertExisting: true
+    }, adminLogin.token);
+    assert.equal(bulkCommit.ok, true);
+    assert.equal(bulkCommit.createdCount, 2);
+    assert.ok(bulkCommit.productsEconomy.summary.adminCatalogCount >= 2);
+
+    // Upsert masivo por barcode actualiza precio sin duplicar
+    const bulkUpsert = await req('/api/admin/products/bulk', 'POST', {
+      items: [{ name: 'Azúcar Clásica 1kg', price: 1600, barcode: '779999000111', category: 'Almacén' }],
+      upsertExisting: true
+    }, adminLogin.token);
+    assert.equal(bulkUpsert.updatedCount, 1);
+    assert.equal(bulkUpsert.createdCount, 0);
+
+    // Usuario común puede ver/buscar producto público de Admin pero no editarlo ni borrarlo
+    const userLookupAdminProd = await req('/api/products/lookup?barcode=779999000111', 'GET', null, u1.token);
+    assert.equal(userLookupAdminProd.found, true);
+    assert.equal(userLookupAdminProd.product.price, 1600);
+    assert.equal(userLookupAdminProd.product.can_edit, false);
+
+    const userCannotDelAdminProd = await fetch(`${baseUrl}/api/products/${userLookupAdminProd.product.id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${u1.token}` }
+    });
+    assert.equal(userCannotDelAdminProd.status, 404);
+
+    // Ajuste porcentual masivo de economía global (+10% en Almacén)
+    const adjustRes = await req('/api/admin/products/adjust-prices', 'POST', {
+      scope: 'admin',
+      category: 'Almacén',
+      percent: 10,
+      roundStep: 10
+    }, adminLogin.token);
+    assert.equal(adjustRes.ok, true);
+    assert.ok(adjustRes.updatedCount >= 1);
+    const updatedSugar = adjustRes.productsEconomy.products.find(p => p.barcode === '779999000111');
+    assert.equal(updatedSugar.price, 1760);
+
+    // Edición y borrado directo por Admin
+    const admEdit = await req(`/api/admin/products/${updatedSugar.id}`, 'PUT', {
+      price: 1800,
+      visibility: 'public'
+    }, adminLogin.token);
+    assert.equal(admEdit.product.price, 1800);
+
+    const admOverview = await req('/api/admin/overview', 'GET', null, adminLogin.token);
+    assert.ok(admOverview.productsEconomy && admOverview.productsEconomy.categories.length >= 2);
+
+    const admDel = await req(`/api/admin/products/${updatedSugar.id}`, 'DELETE', null, adminLogin.token);
+    assert.equal(admDel.ok, true);
+
     console.log('✓ Todos los tests de Fase 1, Fase 2, Herramientas, Vercel Serverless, Backups y SpiderWebAPI pasaron correctamente.');
   } finally {
     server.close();

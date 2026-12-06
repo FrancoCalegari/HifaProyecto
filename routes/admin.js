@@ -9,6 +9,13 @@ const {
   buildAndroidMarkdownGuide
 } = require('../lib/android-export');
 const { seedDemoCouple } = require('../lib/demo-seed');
+const {
+  hydrateAdminProduct,
+  getAdminProductsEconomy,
+  parseBulkProductsInput,
+  bulkUpsertAdminProducts,
+  adjustGlobalProductPrices
+} = require('../lib/admin-products');
 
 module.exports = async function handle(c) {
   const { req, apiPath, ctx, db, user, send } = c;
@@ -44,7 +51,8 @@ module.exports = async function handle(c) {
         lastSync: ctx.getLastSyncTime?.(),
         isVercel: process.env.VERCEL === '1',
         dataDir: ctx.dataDir
-      }
+      },
+      productsEconomy: getAdminProductsEconomy(db)
     });
   }
 
@@ -216,6 +224,81 @@ module.exports = async function handle(c) {
   if (apiPath === '/api/admin/seed-demo' && req.method === 'POST') {
     const result = seedDemoCouple(db);
     return send(200, { ok: true, demo: result });
+  }
+
+  // 14. Economía global y catálogo público de productos (Admin)
+  if (apiPath === '/api/admin/products-economy' && req.method === 'GET') {
+    return send(200, { ok: true, ...getAdminProductsEconomy(db) });
+  }
+
+  if (apiPath === '/api/admin/products/bulk' && req.method === 'POST') {
+    const body = await c.body();
+    try {
+      if (body?.dryRun) {
+        const parsed = parseBulkProductsInput(body);
+        return send(200, { ok: true, dryRun: true, count: parsed.length, items: parsed });
+      }
+      const res = bulkUpsertAdminProducts(db, user.id, body || {});
+      return send(201, { ...res, productsEconomy: getAdminProductsEconomy(db) });
+    } catch (err) {
+      return send(400, { error: err.message });
+    }
+  }
+
+  if (apiPath === '/api/admin/products/adjust-prices' && req.method === 'POST') {
+    const body = await c.body();
+    try {
+      const res = adjustGlobalProductPrices(db, body || {});
+      return send(200, { ...res, productsEconomy: getAdminProductsEconomy(db) });
+    } catch (err) {
+      return send(400, { error: err.message });
+    }
+  }
+
+  const adminProdMatch = apiPath.match(/^\/api\/admin\/products\/(\d+)$/);
+  if (adminProdMatch && req.method === 'PUT') {
+    const id = Number(adminProdMatch[1]);
+    const existing = db.prepare('SELECT * FROM products WHERE id = ?').get(id);
+    if (!existing) return send(404, { error: 'Producto no encontrado.' });
+
+    const body = await c.body();
+    const name = body.name !== undefined ? String(body.name).trim() : existing.name;
+    if (!name) return send(400, { error: 'Nombre del producto requerido.' });
+
+    const description = body.description !== undefined ? String(body.description).trim() : existing.description;
+    let price = Number(existing.price || 0);
+    if (body.price !== undefined) {
+      const parsed = Number(body.price);
+      price = Number.isFinite(parsed) && parsed >= 0 ? Math.round(parsed * 100) / 100 : 0;
+    }
+    const quantity = body.quantity !== undefined ? String(body.quantity ?? '1').trim() || '1' : existing.quantity;
+    const isPack =
+      body.is_pack !== undefined
+        ? (body.is_pack === true || body.is_pack === 1 || body.is_pack === '1' || body.is_pack === 'on' ? 1 : 0)
+        : existing.is_pack;
+    const category = body.category !== undefined ? String(body.category).trim() || 'General' : existing.category;
+    const barcode = body.barcode !== undefined ? String(body.barcode).trim() : existing.barcode;
+    const imageUrl = body.image_url !== undefined ? String(body.image_url).trim() : existing.image_url;
+    const visibility =
+      body.visibility !== undefined ? (body.visibility === 'public' ? 'public' : 'private') : existing.visibility;
+
+    db.prepare(`
+      UPDATE products SET
+        name = ?, description = ?, price = ?, quantity = ?, is_pack = ?, category = ?,
+        barcode = ?, image_url = ?, visibility = ?, updated_at = datetime('now')
+      WHERE id = ?
+    `).run(name, description, price, quantity, isPack, category, barcode, imageUrl, visibility, id);
+
+    const updated = hydrateAdminProduct(db.prepare('SELECT * FROM products WHERE id = ?').get(id));
+    return send(200, { ok: true, product: updated, productsEconomy: getAdminProductsEconomy(db) });
+  }
+
+  if (adminProdMatch && req.method === 'DELETE') {
+    const id = Number(adminProdMatch[1]);
+    db.prepare('UPDATE list_items SET product_id = NULL WHERE product_id = ?').run(id);
+    const info = db.prepare('DELETE FROM products WHERE id = ?').run(id);
+    if (!info.changes) return send(404, { error: 'Producto no encontrado.' });
+    return send(200, { ok: true, id, productsEconomy: getAdminProductsEconomy(db) });
   }
 
   return send(404, { error: 'Endpoint de administración no encontrado' });

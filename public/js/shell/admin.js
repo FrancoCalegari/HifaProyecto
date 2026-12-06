@@ -2,6 +2,7 @@ import { state } from '../core/state.js';
 import { api } from '../core/api.js';
 import { escapeHtml, showStatus } from '../core/utils.js';
 import { bootstrap } from './session.js';
+import { renderAdminProductsEconomySection, bindAdminProductsEconomyEvents } from './admin-products.js';
 
 let adminCtx = null;
 
@@ -241,7 +242,7 @@ function renderAiConfigCard(config) {
 }
 
 function renderAdminDashboard(container, data) {
-  const { config, stats, users, cloudSync, backups = [] } = data;
+  const { config, stats, users, cloudSync, backups = [], productsEconomy } = data;
 
   container.innerHTML = `
     <div style="display:flex; flex-direction:column; gap:1.25rem; max-width:1100px; margin: 1rem auto; padding: 0 1rem;">
@@ -429,6 +430,8 @@ function renderAdminDashboard(container, data) {
           </button>
         </div>
       </section>
+
+      ${renderAdminProductsEconomySection(productsEconomy)}
 
       <!-- Respaldos Locales (Backups de Seguridad) -->
       <section class="card">
@@ -889,6 +892,8 @@ function renderAdminDashboard(container, data) {
       if (btn) btn.disabled = false;
     }
   });
+
+  bindAdminProductsEconomyEvents(container, renderAdminProductsEconomySection);
 }
 
 export function initAdmin(ctx) {
