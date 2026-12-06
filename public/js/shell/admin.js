@@ -5,6 +5,7 @@ import { bootstrap } from './session.js';
 import { renderAdminProductsEconomySection, bindAdminProductsEconomyEvents } from './admin-products.js';
 
 let adminCtx = null;
+let activeAdminTab = 'overview'; // 'overview' | 'products' | 'engine' | 'users'
 
 export function isAdminRoute() {
   return window.location.pathname === '/admin';
@@ -241,13 +242,28 @@ function renderAiConfigCard(config) {
   `;
 }
 
+function setAdminTab(tabName) {
+  const validTabs = ['overview', 'products', 'engine', 'users'];
+  activeAdminTab = validTabs.includes(tabName) ? tabName : 'overview';
+  validTabs.forEach(t => {
+    const panel = document.getElementById(`admin-panel-${t}`);
+    if (panel) panel.hidden = t !== activeAdminTab;
+  });
+  document.querySelectorAll('[data-admin-tab]').forEach(btn => {
+    const active = btn.dataset.adminTab === activeAdminTab;
+    btn.classList.toggle('btn-primary', active);
+    btn.setAttribute('aria-selected', String(active));
+  });
+}
+
 function renderAdminDashboard(container, data) {
   const { config, stats, users, cloudSync, backups = [], productsEconomy } = data;
+  const prodSummary = productsEconomy?.summary || {};
 
   container.innerHTML = `
-    <div style="display:flex; flex-direction:column; gap:1.25rem; max-width:1100px; margin: 1rem auto; padding: 0 1rem;">
+    <div style="display:flex; flex-direction:column; gap:1rem; max-width:1180px; margin: 1rem auto; padding: 0 1rem;">
       <!-- Barra superior de Administración -->
-      <section class="card" style="border-left: 4px solid var(--brand);">
+      <section class="card" style="border-left: 4px solid var(--brand); margin-bottom:0;">
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:1rem;">
           <div>
             <h2 style="margin:0; display:flex; align-items:center; gap:0.5rem;">
@@ -264,271 +280,291 @@ function renderAdminDashboard(container, data) {
         </div>
       </section>
 
-      <!-- Estado de Producción y Nube -->
-      <section class="card" style="border-left: 4px solid #3b82f6;">
-        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:1rem;">
-          <div>
-            <h3 style="margin:0; display:flex; align-items:center; gap:0.5rem;">
-              <i class="fa-solid fa-cloud"></i> Entorno de Ejecución & Sincronización en la Nube
-            </h3>
-            <p class="text-muted" style="margin:0.25rem 0 0 0;">
-              Plataforma: <strong>${cloudSync?.isVercel ? 'Vercel Serverless Production' : 'Servidor Node.js / Docker'}</strong> ·
-              Directorio de datos: <code>${escapeHtml(cloudSync?.dataDir || './data')}</code>
-            </p>
-            <p class="text-muted" style="margin:0.25rem 0 0 0;">
-              Última sincronización a Cloud Storage: <strong>${cloudSync?.lastSync ? escapeHtml(cloudSync.lastSync.replace('T', ' ').slice(0, 19)) : 'Automática al modificar datos'}</strong>
-            </p>
-          </div>
-          <div>
-            <button type="button" class="btn btn-sm btn-primary" id="btn-admin-sync-cloud">
-              <i class="fa-solid fa-cloud-arrow-up"></i> Sincronizar Base de Datos Ahora
-            </button>
-          </div>
-        </div>
-        <div id="admin-cloud-sync-status" style="margin-top:0.5rem; font-size:0.85rem;"></div>
-      </section>
-
-      <!-- Métricas globales del SaaS -->
+      <!-- Métricas globales del SaaS siempre visibles -->
       <div class="grid-4">
         <div class="stat-box">
-          <span class="text-muted"><i class="fa-solid fa-users"></i> Usuarios Registrados</span>
-          <strong style="font-size:1.6rem; color:var(--brand);">${stats.usersCount}</strong>
-          <small class="text-muted">Cuentas en total</small>
+          <span class="text-muted"><i class="fa-solid fa-users"></i> Usuarios / Parejas</span>
+          <strong style="font-size:1.45rem; color:var(--brand);">${stats.usersCount} <small style="font-size:0.85rem; color:var(--ok);">(${stats.couplesCount} parejas)</small></strong>
+          <small class="text-muted">Billeteras: ${stats.walletsCount} · Mov.: ${stats.transactionsCount}</small>
         </div>
         <div class="stat-box">
-          <span class="text-muted"><i class="fa-solid fa-heart"></i> Parejas Vinculadas</span>
-          <strong style="font-size:1.6rem; color:var(--ok);">${stats.couplesCount}</strong>
-          <small class="text-muted">Vínculos activos</small>
+          <span class="text-muted"><i class="fa-solid fa-boxes-stacked"></i> Catálogo Productos</span>
+          <strong style="font-size:1.45rem; color:#ec4899;">${Number(prodSummary.publicProductsCount || 0)} públicos</strong>
+          <small class="text-muted">Total: ${Number(prodSummary.totalProducts || 0)} · Admin: ${Number(prodSummary.adminCatalogCount || 0)}</small>
         </div>
         <div class="stat-box">
-          <span class="text-muted"><i class="fa-solid fa-wallet"></i> Billeteras Creadas</span>
-          <strong style="font-size:1.6rem;">${stats.walletsCount}</strong>
-          <small class="text-muted">Cuentas financieras</small>
+          <span class="text-muted"><i class="fa-solid fa-cloud"></i> Entorno y Nube</span>
+          <strong style="font-size:1.15rem;">${cloudSync?.isVercel ? 'Vercel Prod' : 'Node Local'}</strong>
+          <small class="text-muted">Sync: ${cloudSync?.lastSync ? escapeHtml(cloudSync.lastSync.replace('T', ' ').slice(0, 16)) : 'Automática'}</small>
         </div>
         <div class="stat-box">
-          <span class="text-muted"><i class="fa-solid fa-database"></i> Motor de Base de Datos</span>
-          <strong style="font-size:1.2rem; text-transform:uppercase;">${escapeHtml(config.db_mode || 'local')}</strong>
-          <small class="text-muted">Almacenamiento: ${escapeHtml(config.storage_mode || 'local')}</small>
+          <span class="text-muted"><i class="fa-solid fa-database"></i> Motor DB / Storage</span>
+          <strong style="font-size:1.15rem; text-transform:uppercase;">${escapeHtml(config.db_mode || 'local')}</strong>
+          <small class="text-muted">Archivos: ${escapeHtml(config.storage_mode || 'local')}</small>
         </div>
       </div>
 
-      <!-- Configuración del Motor de Base de Datos y Almacenamiento -->
-      <section class="card">
-        <h2><i class="fa-solid fa-gear"></i> Configuración del Motor de Base de Datos y SpiderWebAPI</h2>
-        <p class="text-muted">
-          Define si Hifa opera con la base de datos SQLite embebida local o conectado a SpiderWebAPI para base de datos remota SQL y Cloud Storage en nube.
-        </p>
+      <!-- Barra de Navegación por Secciones del Admin -->
+      <nav class="admin-tabs-bar" role="tablist" aria-label="Herramientas del Administrador">
+        <button type="button" class="btn ${activeAdminTab === 'overview' ? 'btn-primary' : ''}" role="tab" aria-selected="${activeAdminTab === 'overview'}" data-admin-tab="overview">
+          <i class="fa-solid fa-cloud"></i> Nube, Backups & Demo
+        </button>
+        <button type="button" class="btn ${activeAdminTab === 'products' ? 'btn-primary' : ''}" role="tab" aria-selected="${activeAdminTab === 'products'}" data-admin-tab="products">
+          <i class="fa-solid fa-chart-line"></i> Productos & Economía (${Number(prodSummary.totalProducts || 0)})
+        </button>
+        <button type="button" class="btn ${activeAdminTab === 'engine' ? 'btn-primary' : ''}" role="tab" aria-selected="${activeAdminTab === 'engine'}" data-admin-tab="engine">
+          <i class="fa-solid fa-gear"></i> Motor DB & IA
+        </button>
+        <button type="button" class="btn ${activeAdminTab === 'users' ? 'btn-primary' : ''}" role="tab" aria-selected="${activeAdminTab === 'users'}" data-admin-tab="users">
+          <i class="fa-solid fa-users"></i> Usuarios & Roles (${users.length})
+        </button>
+      </nav>
 
-        <form id="form-admin-setup" style="margin-top:1rem;">
-          <div class="grid-2">
-            <div class="field">
-              <label for="adm-db-mode">Modo de Base de Datos *</label>
-              <select id="adm-db-mode" name="db_mode" required>
-                <option value="local" ${config.db_mode === 'local' ? 'selected' : ''}>Local (SQLite embebido en servidor)</option>
-                <option value="spiderweb" ${config.db_mode === 'spiderweb' ? 'selected' : ''}>Remoto (SpiderWebAPI SQL)</option>
-              </select>
-            </div>
-            <div class="field">
-              <label for="adm-storage-mode">Modo de Almacenamiento de Archivos *</label>
-              <select id="adm-storage-mode" name="storage_mode" required>
-                <option value="local" ${config.storage_mode === 'local' ? 'selected' : ''}>Local (Disco del servidor en ./uploads)</option>
-                <option value="spiderweb" ${config.storage_mode === 'spiderweb' ? 'selected' : ''}>Remoto (SpiderCloudStorage ID)</option>
-              </select>
-            </div>
-          </div>
+      <!-- PESTAÑA 1: NUBE, BACKUPS, DEMO Y ANDROID -->
+      <div id="admin-panel-overview" class="admin-tab-panel" ${activeAdminTab !== 'overview' ? 'hidden' : ''}>
+        <div class="grid-2" style="align-items:start;">
+          <!-- Estado de Producción y Nube -->
+          <section class="card" style="border-left: 4px solid #3b82f6; margin:0;">
+            <h3 style="margin:0; display:flex; align-items:center; gap:0.5rem;">
+              <i class="fa-solid fa-cloud"></i> Sincronización en la Nube
+            </h3>
+            <p class="text-muted" style="margin:0.35rem 0;">
+              Directorio: <code>${escapeHtml(cloudSync?.dataDir || './data')}</code><br>
+              Último sync: <strong>${cloudSync?.lastSync ? escapeHtml(cloudSync.lastSync.replace('T', ' ').slice(0, 19)) : 'Automática al modificar datos'}</strong>
+            </p>
+            <button type="button" class="btn btn-sm btn-primary" id="btn-admin-sync-cloud">
+              <i class="fa-solid fa-cloud-arrow-up"></i> Sincronizar Base de Datos Ahora
+            </button>
+            <div id="admin-cloud-sync-status" style="margin-top:0.5rem; font-size:0.85rem;"></div>
+          </section>
 
-          <div class="grid-2">
-            <div class="field">
-              <label for="adm-api-url">URL de SpiderWebAPI</label>
-              <input type="text" id="adm-api-url" name="spiderweb_api_url" value="${escapeHtml(config.spiderweb_api_url || 'https://spiderwebargapi.com.ar/api/v1')}">
-            </div>
-            <div class="field">
-              <label for="adm-dbname">Nombre de Base de Datos SpiderWeb (spiderwebdbname)</label>
-              <input type="text" id="adm-dbname" name="spiderwebdbname" value="${escapeHtml(config.spiderwebdbname || '')}" placeholder="sw_Usuario_nombreDb">
-            </div>
-          </div>
+          <!-- Cuentas Demo para Demostración -->
+          <section class="card" style="border-left: 4px solid #f59e0b; margin:0;">
+            <h3 style="margin:0;"><i class="fa-solid fa-wand-magic-sparkles" style="color:#f59e0b;"></i> Cuentas Demo (Pareja 1 y 2)</h3>
+            <p class="text-muted" style="margin:0.35rem 0;">
+              Prepara o restaura <code>ab@test.com</code> y <code>bc@test.com</code> (clave <code>137546321</code>) con datos completos de demostración.
+            </p>
+            <button type="button" class="btn btn-sm btn-primary" id="btn-admin-seed-demo">
+              <i class="fa-solid fa-database"></i> Preparar / Restaurar Demo
+            </button>
+          </section>
+        </div>
 
-          <div class="grid-2">
-            <div class="field">
-              <label for="adm-apikey">API Key de SpiderWebAPI (spiderapikey)</label>
-              <input type="password" id="adm-apikey" name="spiderapikey" value="${escapeHtml(config.spiderapikey || '')}" placeholder="Clave secreta API">
+        <!-- Exportación de Información para App Android -->
+        <section class="card" style="border-left: 4px solid #10b981;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:1rem;">
+            <div style="display:flex; align-items:center; gap:0.85rem;">
+              <img src="/assets/hifa-logo.jpg" alt="Logo Hifa Android" class="app-logo" style="width:48px; height:48px; border-radius:12px;">
+              <div>
+                <h2 style="margin:0;"><i class="fa-brands fa-android" style="color:#10b981;"></i> Exportar Información para App Android</h2>
+                <p class="text-muted" style="margin:0.2rem 0 0 0;">
+                  URL de Producción: <code>https://hifa-proyecto.vercel.app/</code> · API Móvil: <code>/api/v1</code>
+                </p>
+              </div>
             </div>
-            <div class="field">
-              <label for="adm-storageid">Spider Cloud Storage ID (spidercloudstrogaeid)</label>
-              <input type="text" id="adm-storageid" name="spidercloudstrogaeid" value="${escapeHtml(config.spidercloudstrogaeid || '')}" placeholder="Ej: 47">
-            </div>
-          </div>
-
-          <div class="field" style="margin-top:0.5rem;">
-            <label style="display:flex; align-items:center; gap:0.5rem; cursor:pointer; font-weight:500;">
-              <input type="checkbox" id="chk-admin-migrate" name="migrate_to_remote" checked>
-              Si el modo es Remoto (SpiderWebAPI), migrar datos locales a los remotos, usar los remotos y conservar respaldo local
-            </label>
-          </div>
-
-          <div id="admin-spider-output" class="stat-box" style="display:none; margin-block:0.75rem; font-family:monospace; font-size:0.85rem; word-break:break-all;"></div>
-
-          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-top:1rem;">
             <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
-              <button type="button" class="btn" id="btn-admin-test-spider"><i class="fa-solid fa-bolt"></i> Probar Conexión</button>
-              <button type="button" class="btn" id="btn-admin-migrate-remote" style="border-color:var(--brand); color:var(--brand);">
-                <i class="fa-solid fa-right-left"></i> Migrar Local → Remoto (Backup Local)
+              <button type="button" class="btn btn-sm btn-primary" id="btn-export-android-json">
+                <i class="fa-solid fa-file-code"></i> Descargar JSON
               </button>
+              <button type="button" class="btn btn-sm" id="btn-export-android-md">
+                <i class="fa-solid fa-file-lines"></i> Descargar Guía (.md)
+              </button>
+              <a class="btn btn-sm" href="/assets/hifa-logo.jpg" download="hifa-logo.jpg">
+                <i class="fa-solid fa-image"></i> Descargar Logo
+              </a>
             </div>
-            <button type="submit" class="btn btn-primary"><i class="fa-solid fa-floppy-disk"></i> Guardar Configuración del Motor</button>
           </div>
-          ${
-            config.last_migration_at
-              ? `<p class="text-muted" style="margin:0.65rem 0 0 0; font-size:0.85rem;">
-                   <i class="fa-solid fa-circle-check text-ok"></i> Última migración remota: <strong>${escapeHtml(config.last_migration_at.replace('T', ' ').slice(0, 19))}</strong>
-                   ${config.last_local_backup ? `· Backup local creado: <code>${escapeHtml(config.last_local_backup)}</code>` : ''}
-                 </p>`
-              : ''
-          }
-        </form>
-      </section>
+        </section>
 
-      ${renderAiConfigCard(config)}
-
-      <!-- Exportación de Información para App Android -->
-      <section class="card" style="border-left: 4px solid #10b981;">
-        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:1rem;">
-          <div style="display:flex; align-items:center; gap:0.85rem;">
-            <img src="/assets/hifa-logo.jpg" alt="Logo Hifa Android" class="app-logo" style="width:48px; height:48px; border-radius:12px;">
+        <!-- Respaldos Locales (Backups de Seguridad) -->
+        <section class="card">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.75rem;">
             <div>
-              <h2 style="margin:0;"><i class="fa-brands fa-android" style="color:#10b981;"></i> Exportar Información para App Android</h2>
-              <p class="text-muted" style="margin:0.2rem 0 0 0;">
-                URL de Producción configurada: <code>https://hifa-proyecto.vercel.app/</code> · API Móvil: <code>/api/v1</code>
+              <h2 style="margin:0;"><i class="fa-solid fa-box-archive"></i> Respaldos Locales (Backup de Seguridad)</h2>
+              <p class="text-muted" style="margin:0.25rem 0 0 0;">
+                Al conectar un proveedor remoto como SpiderWebAPI, los datos locales se conservan aquí como respaldo seguro.
               </p>
             </div>
-          </div>
-          <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
-            <button type="button" class="btn btn-sm btn-primary" id="btn-export-android-json">
-              <i class="fa-solid fa-file-code"></i> Descargar JSON
+            <button type="button" class="btn btn-sm btn-primary" id="btn-admin-create-backup">
+              <i class="fa-solid fa-plus"></i> Crear Backup Local Ahora
             </button>
-            <button type="button" class="btn btn-sm" id="btn-export-android-md">
-              <i class="fa-solid fa-file-lines"></i> Descargar Guía (.md)
-            </button>
-            <a class="btn btn-sm" href="/assets/hifa-logo.jpg" download="hifa-logo.jpg">
-              <i class="fa-solid fa-image"></i> Descargar Logo
-            </a>
           </div>
-        </div>
-      </section>
 
-      <!-- Cuentas Demo para Demostración -->
-      <section class="card" style="border-left: 4px solid #f59e0b;">
-        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:1rem;">
-          <div>
-            <h2 style="margin:0;"><i class="fa-solid fa-wand-magic-sparkles" style="color:#f59e0b;"></i> Cuentas Demo (Pareja 1 y Pareja 2)</h2>
-            <p class="text-muted" style="margin:0.25rem 0 0 0;">
-              Prepara o restaura las cuentas <code>ab@test.com</code> y <code>bc@test.com</code> (clave <code>137546321</code>) con datos completos de demostración en todos los módulos.
-            </p>
+          <div style="margin-top:0.75rem;">
+            ${
+              backups.length === 0
+                ? '<p class="text-muted">Aún no hay archivos de respaldo en <code>data/backups/</code>.</p>'
+                : `<div style="display:flex; flex-direction:column; gap:0.5rem;">
+                    ${backups
+                      .map(
+                        b => `<div class="stat-box" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem;">
+                          <div>
+                            <code>${escapeHtml(b.filename)}</code>
+                            <span class="badge">${(b.size / 1024).toFixed(1)} KB</span>
+                            <small class="text-muted"> · ${escapeHtml(b.createdAt.replace('T', ' ').slice(0, 19))}</small>
+                          </div>
+                          <button type="button" class="btn btn-sm" data-admin-action="restore-backup" data-filename="${escapeHtml(b.filename)}">
+                            <i class="fa-solid fa-clock-rotate-left"></i> Restaurar Backup
+                          </button>
+                        </div>`
+                      )
+                      .join('')}
+                  </div>`
+            }
           </div>
-          <button type="button" class="btn btn-sm btn-primary" id="btn-admin-seed-demo">
-            <i class="fa-solid fa-database"></i> Preparar / Restaurar Demo
-          </button>
-        </div>
-      </section>
+        </section>
+      </div>
 
-      ${renderAdminProductsEconomySection(productsEconomy)}
+      <!-- PESTAÑA 2: ECONOMÍA GLOBAL Y CATÁLOGO PÚBLICO DE PRODUCTOS -->
+      <div id="admin-panel-products" class="admin-tab-panel" ${activeAdminTab !== 'products' ? 'hidden' : ''}>
+        ${renderAdminProductsEconomySection(productsEconomy)}
+      </div>
 
-      <!-- Respaldos Locales (Backups de Seguridad) -->
-      <section class="card">
-        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.75rem;">
-          <div>
-            <h2 style="margin:0;"><i class="fa-solid fa-box-archive"></i> Respaldos Locales (Backup de Seguridad)</h2>
-            <p class="text-muted" style="margin:0.25rem 0 0 0;">
-              Al conectar un proveedor remoto como SpiderWebAPI, los datos locales se conservan aquí como respaldo seguro.
-            </p>
+      <!-- PESTAÑA 3: MOTOR DE BASE DE DATOS Y CONFIGURACIÓN DE IA -->
+      <div id="admin-panel-engine" class="admin-tab-panel" ${activeAdminTab !== 'engine' ? 'hidden' : ''}>
+        <section class="card">
+          <h2><i class="fa-solid fa-gear"></i> Configuración del Motor de Base de Datos y SpiderWebAPI</h2>
+          <p class="text-muted">
+            Define si Hifa opera con la base de datos SQLite embebida local o conectado a SpiderWebAPI para base de datos remota SQL y Cloud Storage en nube.
+          </p>
+
+          <form id="form-admin-setup" style="margin-top:1rem;">
+            <div class="grid-2">
+              <div class="field">
+                <label for="adm-db-mode">Modo de Base de Datos *</label>
+                <select id="adm-db-mode" name="db_mode" required>
+                  <option value="local" ${config.db_mode === 'local' ? 'selected' : ''}>Local (SQLite embebido en servidor)</option>
+                  <option value="spiderweb" ${config.db_mode === 'spiderweb' ? 'selected' : ''}>Remoto (SpiderWebAPI SQL)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="adm-storage-mode">Modo de Almacenamiento de Archivos *</label>
+                <select id="adm-storage-mode" name="storage_mode" required>
+                  <option value="local" ${config.storage_mode === 'local' ? 'selected' : ''}>Local (Disco del servidor en ./uploads)</option>
+                  <option value="spiderweb" ${config.storage_mode === 'spiderweb' ? 'selected' : ''}>Remoto (SpiderCloudStorage ID)</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="grid-2">
+              <div class="field">
+                <label for="adm-api-url">URL de SpiderWebAPI</label>
+                <input type="text" id="adm-api-url" name="spiderweb_api_url" value="${escapeHtml(config.spiderweb_api_url || 'https://spiderwebargapi.com.ar/api/v1')}">
+              </div>
+              <div class="field">
+                <label for="adm-dbname">Nombre de Base de Datos SpiderWeb (spiderwebdbname)</label>
+                <input type="text" id="adm-dbname" name="spiderwebdbname" value="${escapeHtml(config.spiderwebdbname || '')}" placeholder="sw_Usuario_nombreDb">
+              </div>
+            </div>
+
+            <div class="grid-2">
+              <div class="field">
+                <label for="adm-apikey">API Key de SpiderWebAPI (spiderapikey)</label>
+                <input type="password" id="adm-apikey" name="spiderapikey" value="${escapeHtml(config.spiderapikey || '')}" placeholder="Clave secreta API">
+              </div>
+              <div class="field">
+                <label for="adm-storageid">Spider Cloud Storage ID (spidercloudstrogaeid)</label>
+                <input type="text" id="adm-storageid" name="spidercloudstrogaeid" value="${escapeHtml(config.spidercloudstrogaeid || '')}" placeholder="Ej: 47">
+              </div>
+            </div>
+
+            <div class="field" style="margin-top:0.5rem;">
+              <label style="display:flex; align-items:center; gap:0.5rem; cursor:pointer; font-weight:500;">
+                <input type="checkbox" id="chk-admin-migrate" name="migrate_to_remote" checked>
+                Si el modo es Remoto (SpiderWebAPI), migrar datos locales a los remotos, usar los remotos y conservar respaldo local
+              </label>
+            </div>
+
+            <div id="admin-spider-output" class="stat-box" style="display:none; margin-block:0.75rem; font-family:monospace; font-size:0.85rem; word-break:break-all;"></div>
+
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-top:1rem;">
+              <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
+                <button type="button" class="btn" id="btn-admin-test-spider"><i class="fa-solid fa-bolt"></i> Probar Conexión</button>
+                <button type="button" class="btn" id="btn-admin-migrate-remote" style="border-color:var(--brand); color:var(--brand);">
+                  <i class="fa-solid fa-right-left"></i> Migrar Local → Remoto (Backup Local)
+                </button>
+              </div>
+              <button type="submit" class="btn btn-primary"><i class="fa-solid fa-floppy-disk"></i> Guardar Configuración del Motor</button>
+            </div>
+            ${
+              config.last_migration_at
+                ? `<p class="text-muted" style="margin:0.65rem 0 0 0; font-size:0.85rem;">
+                     <i class="fa-solid fa-circle-check text-ok"></i> Última migración remota: <strong>${escapeHtml(config.last_migration_at.replace('T', ' ').slice(0, 19))}</strong>
+                     ${config.last_local_backup ? `· Backup local creado: <code>${escapeHtml(config.last_local_backup)}</code>` : ''}
+                   </p>`
+                : ''
+            }
+          </form>
+        </section>
+
+        ${renderAiConfigCard(config)}
+      </div>
+
+      <!-- PESTAÑA 4: GESTIÓN DE USUARIOS Y ROLES -->
+      <div id="admin-panel-users" class="admin-tab-panel" ${activeAdminTab !== 'users' ? 'hidden' : ''}>
+        <section class="card">
+          <h2><i class="fa-solid fa-users"></i> Usuarios Registrados en el SaaS (${users.length})</h2>
+          <p class="text-muted">Supervisa los usuarios del sistema y asigna permisos de Administrador.</p>
+
+          <div style="overflow-x:auto; margin-top:0.75rem;">
+            <table style="width:100%; border-collapse:collapse; font-size:0.9rem;">
+              <thead>
+                <tr style="border-bottom:2px solid var(--border); text-align:left;">
+                  <th style="padding:0.6rem 0.5rem;">ID</th>
+                  <th style="padding:0.6rem 0.5rem;">Nombre</th>
+                  <th style="padding:0.6rem 0.5rem;">Correo</th>
+                  <th style="padding:0.6rem 0.5rem;">Rol</th>
+                  <th style="padding:0.6rem 0.5rem;">Pareja</th>
+                  <th style="padding:0.6rem 0.5rem;">Registro</th>
+                  <th style="padding:0.6rem 0.5rem; text-align:right;">Acción</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${users
+                  .map(u => {
+                    const isAdmin = u.role === 'admin';
+                    const isSelf = u.id === state.user.id;
+                    return `
+                      <tr style="border-bottom:1px solid var(--border);">
+                        <td style="padding:0.6rem 0.5rem; font-weight:700;">#${u.id}</td>
+                        <td style="padding:0.6rem 0.5rem;">${escapeHtml(u.first_name)} ${escapeHtml(u.last_name)}</td>
+                        <td style="padding:0.6rem 0.5rem;"><code>${escapeHtml(u.email)}</code></td>
+                        <td style="padding:0.6rem 0.5rem;">
+                          <span class="badge ${isAdmin ? 'badge-success' : ''}" style="${isAdmin ? 'background:#10b98120; color:var(--ok); border:1px solid var(--ok);' : ''}">
+                            ${isAdmin ? '<i class="fa-solid fa-crown"></i> admin' : '<i class="fa-solid fa-user"></i> user'}
+                          </span>
+                        </td>
+                        <td style="padding:0.6rem 0.5rem;">
+                          ${u.couple_id ? `<span class="badge">Pareja #${u.couple_id}</span>` : '<span class="text-muted">Sin pareja</span>'}
+                        </td>
+                        <td style="padding:0.6rem 0.5rem; font-size:0.8rem; color:var(--muted);">${escapeHtml(String(u.created_at || '').slice(0, 10))}</td>
+                        <td style="padding:0.6rem 0.5rem; text-align:right;">
+                          ${
+                            isSelf
+                              ? '<small class="text-muted">(Tu cuenta)</small>'
+                              : `<button type="button" class="btn btn-sm ${isAdmin ? 'btn-danger' : 'btn-primary'}" data-admin-action="toggle-role" data-user-id="${u.id}" data-target-role="${isAdmin ? 'user' : 'admin'}">
+                                  ${isAdmin ? '<i class="fa-solid fa-user-minus"></i> Quitar Admin' : '<i class="fa-solid fa-crown"></i> Hacer Admin'}
+                                </button>`
+                          }
+                        </td>
+                      </tr>
+                    `;
+                  })
+                  .join('')}
+              </tbody>
+            </table>
           </div>
-          <button type="button" class="btn btn-sm btn-primary" id="btn-admin-create-backup">
-            <i class="fa-solid fa-plus"></i> Crear Backup Local Ahora
-          </button>
-        </div>
-
-        <div style="margin-top:0.75rem;">
-          ${
-            backups.length === 0
-              ? '<p class="text-muted">Aún no hay archivos de respaldo en <code>data/backups/</code>.</p>'
-              : `<div style="display:flex; flex-direction:column; gap:0.5rem;">
-                  ${backups
-                    .map(
-                      b => `<div class="stat-box" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem;">
-                        <div>
-                          <code>${escapeHtml(b.filename)}</code>
-                          <span class="badge">${(b.size / 1024).toFixed(1)} KB</span>
-                          <small class="text-muted"> · ${escapeHtml(b.createdAt.replace('T', ' ').slice(0, 19))}</small>
-                        </div>
-                        <button type="button" class="btn btn-sm" data-admin-action="restore-backup" data-filename="${escapeHtml(b.filename)}">
-                          <i class="fa-solid fa-clock-rotate-left"></i> Restaurar Backup
-                        </button>
-                      </div>`
-                    )
-                    .join('')}
-                </div>`
-          }
-        </div>
-      </section>
-
-      <!-- Gestión de Usuarios y Roles -->
-      <section class="card">
-        <h2><i class="fa-solid fa-users"></i> Usuarios Registrados en el SaaS (${users.length})</h2>
-        <p class="text-muted">Supervisa los usuarios del sistema y asigna permisos de Administrador.</p>
-
-        <div style="overflow-x:auto; margin-top:0.75rem;">
-          <table style="width:100%; border-collapse:collapse; font-size:0.9rem;">
-            <thead>
-              <tr style="border-bottom:2px solid var(--border); text-align:left;">
-                <th style="padding:0.6rem 0.5rem;">ID</th>
-                <th style="padding:0.6rem 0.5rem;">Nombre</th>
-                <th style="padding:0.6rem 0.5rem;">Correo</th>
-                <th style="padding:0.6rem 0.5rem;">Rol</th>
-                <th style="padding:0.6rem 0.5rem;">Pareja</th>
-                <th style="padding:0.6rem 0.5rem;">Registro</th>
-                <th style="padding:0.6rem 0.5rem; text-align:right;">Acción</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${users
-                .map(u => {
-                  const isAdmin = u.role === 'admin';
-                  const isSelf = u.id === state.user.id;
-                  return `
-                    <tr style="border-bottom:1px solid var(--border);">
-                      <td style="padding:0.6rem 0.5rem; font-weight:700;">#${u.id}</td>
-                      <td style="padding:0.6rem 0.5rem;">${escapeHtml(u.first_name)} ${escapeHtml(u.last_name)}</td>
-                      <td style="padding:0.6rem 0.5rem;"><code>${escapeHtml(u.email)}</code></td>
-                      <td style="padding:0.6rem 0.5rem;">
-                        <span class="badge ${isAdmin ? 'badge-success' : ''}" style="${isAdmin ? 'background:#10b98120; color:var(--ok); border:1px solid var(--ok);' : ''}">
-                          ${isAdmin ? '<i class="fa-solid fa-crown"></i> admin' : '<i class="fa-solid fa-user"></i> user'}
-                        </span>
-                      </td>
-                      <td style="padding:0.6rem 0.5rem;">
-                        ${u.couple_id ? `<span class="badge">Pareja #${u.couple_id}</span>` : '<span class="text-muted">Sin pareja</span>'}
-                      </td>
-                      <td style="padding:0.6rem 0.5rem; font-size:0.8rem; color:var(--muted);">${escapeHtml(String(u.created_at || '').slice(0, 10))}</td>
-                      <td style="padding:0.6rem 0.5rem; text-align:right;">
-                        ${
-                          isSelf
-                            ? '<small class="text-muted">(Tu cuenta)</small>'
-                            : `<button type="button" class="btn btn-sm ${isAdmin ? 'btn-danger' : 'btn-primary'}" data-admin-action="toggle-role" data-user-id="${u.id}" data-target-role="${isAdmin ? 'user' : 'admin'}">
-                                ${isAdmin ? '<i class="fa-solid fa-user-minus"></i> Quitar Admin' : '<i class="fa-solid fa-crown"></i> Hacer Admin'}
-                              </button>`
-                        }
-                      </td>
-                    </tr>
-                  `;
-                })
-                .join('')}
-            </tbody>
-          </table>
-        </div>
-      </section>
+        </section>
+      </div>
     </div>
   `;
 
   // Event Listeners del Dashboard
+  container.querySelectorAll('[data-admin-tab]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      setAdminTab(btn.dataset.adminTab);
+    });
+  });
   document.getElementById('btn-admin-exit')?.addEventListener('click', () => {
     exitAdminView();
   });

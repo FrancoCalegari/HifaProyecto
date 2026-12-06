@@ -1213,12 +1213,23 @@ Jabón de manos`;
     const updatedSugar = adjustRes.productsEconomy.products.find(p => p.barcode === '779999000111');
     assert.equal(updatedSugar.price, 1760);
 
-    // Edición y borrado directo por Admin
+    // Edición directa por Admin (incluyendo imagen principal y galería extra_images)
     const admEdit = await req(`/api/admin/products/${updatedSugar.id}`, 'PUT', {
       price: 1800,
-      visibility: 'public'
+      visibility: 'public',
+      image_url: '/assets/hifa-logo.jpg',
+      extra_images: ['/assets/hifa-logo.jpg', webpUpload.url]
     }, adminLogin.token);
     assert.equal(admEdit.product.price, 1800);
+    assert.equal(admEdit.product.image_url, '/assets/hifa-logo.jpg');
+    assert.equal(admEdit.product.extra_images.length, 2);
+
+    const admEditClear = await req(`/api/admin/products/${updatedSugar.id}`, 'PUT', {
+      image_url: '',
+      extra_images: []
+    }, adminLogin.token);
+    assert.equal(admEditClear.product.image_url, '');
+    assert.equal(admEditClear.product.extra_images.length, 0);
 
     const admOverview = await req('/api/admin/overview', 'GET', null, adminLogin.token);
     assert.ok(admOverview.productsEconomy && admOverview.productsEconomy.categories.length >= 2);

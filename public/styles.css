@@ -2057,3 +2057,110 @@ h2 {
     grid-column: 1 / -1;
   }
 }
+
+/* ================= ADMIN DASHBOARD TABS & PRODUCT IMAGES ================= */
+.admin-tabs-bar {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  padding: 0.45rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 0.85rem;
+}
+
+.admin-tab-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.admin-tab-panel[hidden] {
+  display: none !important;
+}
+
+.adm-thumb-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.adm-prod-thumb {
+  width: 44px;
+  height: 44px;
+  border-radius: 0.5rem;
+  object-fit: cover;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+}
+
+.adm-prod-thumb-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  font-size: 1rem;
+}
+
+.adm-modal-main-preview {
+  width: 96px;
+  height: 96px;
+  flex-shrink: 0;
+}
+
+.adm-modal-main-img {
+  width: 96px;
+  height: 96px;
+  border-radius: 0.65rem;
+  object-fit: cover;
+  border: 1px solid var(--border);
+}
+
+.adm-modal-main-empty {
+  width: 96px;
+  height: 96px;
+  border-radius: 0.65rem;
+  border: 1px dashed var(--border);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.adm-extra-gallery {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  min-height: 36px;
+  align-items: center;
+}
+
+.adm-extra-thumb-wrap {
+  position: relative;
+  width: 68px;
+  height: 68px;
+}
+
+.adm-extra-thumb {
+  width: 68px;
+  height: 68px;
+  border-radius: 0.5rem;
+  object-fit: cover;
+  border: 1px solid var(--border);
+}
+
+.adm-extra-rm-btn {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  padding: 0.1rem 0.35rem;
+  line-height: 1;
+  border-radius: 999px;
+}

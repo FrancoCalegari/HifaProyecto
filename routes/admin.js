@@ -8,6 +8,7 @@ const {
   buildAndroidExportPayload,
   buildAndroidMarkdownGuide
 } = require('../lib/android-export');
+const { safeJson } = require('../lib/helpers');
 const { seedDemoCouple } = require('../lib/demo-seed');
 const {
   hydrateAdminProduct,
@@ -279,15 +280,31 @@ module.exports = async function handle(c) {
     const category = body.category !== undefined ? String(body.category).trim() || 'General' : existing.category;
     const barcode = body.barcode !== undefined ? String(body.barcode).trim() : existing.barcode;
     const imageUrl = body.image_url !== undefined ? String(body.image_url).trim() : existing.image_url;
+    const rawExtra = body.extra_images !== undefined ? body.extra_images : safeJson(existing.extra_images_json, []);
+    const extraImages = (Array.isArray(rawExtra) ? rawExtra : safeJson(rawExtra, []))
+      .map(u => String(u || '').trim())
+      .filter(Boolean);
     const visibility =
       body.visibility !== undefined ? (body.visibility === 'public' ? 'public' : 'private') : existing.visibility;
 
     db.prepare(`
       UPDATE products SET
         name = ?, description = ?, price = ?, quantity = ?, is_pack = ?, category = ?,
-        barcode = ?, image_url = ?, visibility = ?, updated_at = datetime('now')
+        barcode = ?, image_url = ?, extra_images_json = ?, visibility = ?, updated_at = datetime('now')
       WHERE id = ?
-    `).run(name, description, price, quantity, isPack, category, barcode, imageUrl, visibility, id);
+    `).run(
+      name,
+      description,
+      price,
+      quantity,
+      isPack,
+      category,
+      barcode,
+      imageUrl,
+      JSON.stringify(extraImages),
+      visibility,
+      id
+    );
 
     const updated = hydrateAdminProduct(db.prepare('SELECT * FROM products WHERE id = ?').get(id));
     return send(200, { ok: true, product: updated, productsEconomy: getAdminProductsEconomy(db) });

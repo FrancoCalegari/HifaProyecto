@@ -1,5 +1,6 @@
 import { api } from '../core/api.js';
 import { escapeHtml, formatMoney, showStatus } from '../core/utils.js';
+import { fileToUploadedUrl, filesToUploadedMedia, readFileAsDataUrl } from '../core/upload.js';
 
 const BULK_SAMPLE_CSV = `nombre,precio,cantidad,categoria,barcode,es_pack,descripcion
 Leche Descremada 1L,1850,1 L,Lácteos,7790742000101,no,Larga vida descremada fortificada
@@ -14,6 +15,7 @@ Papel Higiénico Pack x24,14800,24 rollos,Limpieza,7792000112233,si,Doble hoja s
 let currentEconomy = { summary: {}, categories: [], products: [] };
 let filterText = '';
 let filterScope = 'all';
+let editingExtraImages = [];
 
 function getFilteredProducts() {
   const q = filterText.trim().toLowerCase();
@@ -32,16 +34,27 @@ function getFilteredProducts() {
 function renderProductsTableRows() {
   const filtered = getFilteredProducts();
   if (filtered.length === 0) {
-    return '<tr><td colspan="7" class="text-muted" style="padding:0.75rem;">No hay productos que coincidan con el filtro.</td></tr>';
+    return '<tr><td colspan="8" class="text-muted" style="padding:0.75rem;">No hay productos que coincidan con el filtro.</td></tr>';
   }
   return filtered
     .map(p => {
       const originLabel = p.is_admin_catalog
         ? '<span class="badge badge-success">Admin Global</span>'
         : `<span class="badge">Pareja #${Number(p.couple_id || 0)}</span>`;
+      const extraCount = Array.isArray(p.extra_images) ? p.extra_images.length : 0;
+      const thumbHtml = p.image_url
+        ? `<img src="${escapeHtml(p.image_url)}" alt="${escapeHtml(p.name)}" class="adm-prod-thumb" loading="lazy">`
+        : '<div class="adm-prod-thumb adm-prod-thumb-empty" aria-hidden="true"><i class="fa-solid fa-image"></i></div>';
+
       return `
         <tr data-adm-prod-row="${p.id}" style="border-bottom:1px solid var(--border);">
           <td style="padding:0.5rem 0.4rem; font-weight:700;">#${p.id}</td>
+          <td style="padding:0.5rem 0.4rem;">
+            <button type="button" class="adm-thumb-btn" data-adm-prod-action="edit" data-id="${p.id}" title="Editar producto e imágenes">
+              ${thumbHtml}
+              ${extraCount > 0 ? `<span class="badge" style="font-size:0.7rem;">+${extraCount}</span>` : ''}
+            </button>
+          </td>
           <td style="padding:0.5rem 0.4rem; min-width:170px;">
             <input type="text" data-adm-prod-field="name" data-id="${p.id}" value="${escapeHtml(p.name)}" style="margin:0; padding:0.3rem 0.45rem; font-size:0.85rem; width:100%;">
             <small class="text-muted">${p.barcode ? `SKU: <code>${escapeHtml(p.barcode)}</code>` : 'Sin SKU'} · Cant: ${escapeHtml(p.quantity || '1')}${p.is_pack ? ' · Pack' : ''}</small>
@@ -49,7 +62,7 @@ function renderProductsTableRows() {
           <td style="padding:0.5rem 0.4rem; min-width:120px;">
             <input type="text" data-adm-prod-field="category" data-id="${p.id}" value="${escapeHtml(p.category || 'General')}" style="margin:0; padding:0.3rem 0.45rem; font-size:0.85rem; width:100%;">
           </td>
-          <td style="padding:0.5rem 0.4rem; min-width:105px;">
+          <td style="padding:0.5rem 0.4rem; min-width:100px;">
             <input type="number" step="0.01" min="0" data-adm-prod-field="price" data-id="${p.id}" value="${Number(p.price || 0)}" style="margin:0; padding:0.3rem 0.45rem; font-size:0.85rem; width:100%;">
           </td>
           <td style="padding:0.5rem 0.4rem;">
@@ -60,7 +73,10 @@ function renderProductsTableRows() {
           </td>
           <td style="padding:0.5rem 0.4rem;">${originLabel}</td>
           <td style="padding:0.5rem 0.4rem; text-align:right; white-space:nowrap;">
-            <button type="button" class="btn btn-sm btn-primary" data-adm-prod-action="save" data-id="${p.id}" title="Guardar cambios">
+            <button type="button" class="btn btn-sm" data-adm-prod-action="edit" data-id="${p.id}" title="Editar imágenes y detalle">
+              <i class="fa-solid fa-images"></i> Editar
+            </button>
+            <button type="button" class="btn btn-sm btn-primary" data-adm-prod-action="save" data-id="${p.id}" title="Guardar cambios rápidos de fila">
               <i class="fa-solid fa-floppy-disk"></i>
             </button>
             <button type="button" class="btn btn-sm btn-danger" data-adm-prod-action="delete" data-id="${p.id}" title="Eliminar producto">
@@ -254,6 +270,7 @@ export function renderAdminProductsEconomySection(economyData) {
             <thead>
               <tr style="border-bottom:2px solid var(--border); text-align:left;">
                 <th style="padding:0.5rem 0.4rem;">ID</th>
+                <th style="padding:0.5rem 0.4rem;">Foto</th>
                 <th style="padding:0.5rem 0.4rem;">Producto / SKU</th>
                 <th style="padding:0.5rem 0.4rem;">Categoría</th>
                 <th style="padding:0.5rem 0.4rem;">Precio</th>
@@ -268,6 +285,103 @@ export function renderAdminProductsEconomySection(economyData) {
           </table>
         </div>
       </div>
+
+      <!-- Modal Admin: Editar Producto Global e Imágenes -->
+      <dialog id="dialog-adm-product" aria-labelledby="dialog-adm-product-title">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; margin-bottom:0.75rem;">
+          <h2 id="dialog-adm-product-title" style="margin:0;"><i class="fa-solid fa-images" style="color:var(--brand);"></i> Editar Producto e Imágenes</h2>
+          <button type="button" class="btn btn-sm" id="btn-close-adm-prod-dialog" aria-label="Cerrar"><i class="fa-solid fa-xmark"></i></button>
+        </div>
+
+        <form id="form-adm-edit-product">
+          <input type="hidden" id="adm-edit-prod-id" name="id">
+
+          <div class="stat-box" style="margin-bottom:0.75rem;">
+            <strong style="display:block; margin-bottom:0.45rem;">Imagen Principal</strong>
+            <div style="display:flex; gap:0.75rem; align-items:center; flex-wrap:wrap;">
+              <div id="adm-edit-main-preview" class="adm-modal-main-preview"></div>
+              <div style="flex:1; min-width:210px;">
+                <div class="field" style="margin-bottom:0.45rem;">
+                  <label for="adm-edit-prod-file">Subir nueva imagen (compresión WebP automática)</label>
+                  <input type="file" id="adm-edit-prod-file" accept="image/*">
+                </div>
+                <div class="field" style="margin-bottom:0.35rem;">
+                  <label for="adm-edit-prod-image-url">O URL directa de imagen</label>
+                  <div style="display:flex; gap:0.35rem;">
+                    <input type="text" id="adm-edit-prod-image-url" name="image_url" placeholder="https://... o /api/storage/remote/..." style="flex:1; margin:0;">
+                    <button type="button" class="btn btn-sm btn-danger" id="btn-adm-clear-main-image" title="Quitar imagen principal">
+                      <i class="fa-solid fa-eraser"></i> Quitar
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="stat-box" style="margin-bottom:0.75rem;">
+            <strong style="display:block; margin-bottom:0.45rem;">Galería / Imágenes Adicionales</strong>
+            <div id="adm-edit-extra-gallery" class="adm-extra-gallery"></div>
+            <div class="field" style="margin:0.5rem 0 0 0;">
+              <label for="adm-edit-prod-extra-files">Agregar fotos adicionales</label>
+              <input type="file" id="adm-edit-prod-extra-files" accept="image/*" multiple>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="field">
+              <label for="adm-edit-prod-name">Nombre *</label>
+              <input type="text" id="adm-edit-prod-name" name="name" required>
+            </div>
+            <div class="field">
+              <label for="adm-edit-prod-category">Categoría</label>
+              <input type="text" id="adm-edit-prod-category" name="category">
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="adm-edit-prod-description">Descripción</label>
+            <textarea id="adm-edit-prod-description" name="description" rows="2"></textarea>
+          </div>
+
+          <div class="grid-3">
+            <div class="field">
+              <label for="adm-edit-prod-price">Precio</label>
+              <input type="number" id="adm-edit-prod-price" name="price" step="0.01" min="0">
+            </div>
+            <div class="field">
+              <label for="adm-edit-prod-quantity">Cantidad</label>
+              <input type="text" id="adm-edit-prod-quantity" name="quantity">
+            </div>
+            <div class="field">
+              <label for="adm-edit-prod-visibility">Visibilidad</label>
+              <select id="adm-edit-prod-visibility" name="visibility">
+                <option value="public">Público (Global)</option>
+                <option value="private">Privado</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="grid-2" style="align-items:center;">
+            <div class="field">
+              <label for="adm-edit-prod-barcode">Código de barras / SKU</label>
+              <input type="text" id="adm-edit-prod-barcode" name="barcode">
+            </div>
+            <div class="field">
+              <label style="display:flex; align-items:center; gap:0.45rem; cursor:pointer; font-weight:600;">
+                <input type="checkbox" id="adm-edit-prod-pack" name="is_pack">
+                ¿Es un pack / combo?
+              </label>
+            </div>
+          </div>
+
+          <div style="display:flex; justify-content:flex-end; gap:0.5rem; margin-top:1rem;">
+            <button type="button" class="btn" id="btn-cancel-adm-prod-dialog">Cancelar</button>
+            <button type="submit" id="btn-save-adm-prod-dialog" class="btn btn-primary">
+              <i class="fa-solid fa-floppy-disk"></i> Guardar Producto
+            </button>
+          </div>
+        </form>
+      </dialog>
     </section>
   `;
 }
@@ -389,12 +503,155 @@ export function bindAdminProductsEconomyEvents(container, rerenderSection) {
     if (tbody) tbody.innerHTML = renderProductsTableRows();
   });
 
+  const renderModalMainPreview = src => {
+    const box = document.getElementById('adm-edit-main-preview');
+    if (!box) return;
+    box.innerHTML = src
+      ? `<img src="${escapeHtml(src)}" alt="Vista previa producto" class="adm-modal-main-img">`
+      : '<div class="adm-modal-main-empty"><i class="fa-solid fa-image"></i><small>Sin imagen</small></div>';
+  };
+
+  const renderModalExtraGallery = () => {
+    const gallery = document.getElementById('adm-edit-extra-gallery');
+    if (!gallery) return;
+    if (!editingExtraImages.length) {
+      gallery.innerHTML = '<small class="text-muted">Sin fotos adicionales cargadas.</small>';
+      return;
+    }
+    gallery.innerHTML = editingExtraImages
+      .map(
+        (url, idx) => `
+          <div class="adm-extra-thumb-wrap">
+            <img src="${escapeHtml(url)}" alt="Extra ${idx + 1}" class="adm-extra-thumb">
+            <button type="button" class="btn btn-sm btn-danger adm-extra-rm-btn" data-rm-extra-idx="${idx}" title="Quitar imagen">
+              <i class="fa-solid fa-xmark"></i>
+            </button>
+          </div>
+        `
+      )
+      .join('');
+  };
+
+  const openEditProductModal = prod => {
+    const dialog = document.getElementById('dialog-adm-product');
+    if (!dialog || !prod) return;
+    document.getElementById('adm-edit-prod-id').value = prod.id;
+    document.getElementById('adm-edit-prod-name').value = prod.name || '';
+    document.getElementById('adm-edit-prod-category').value = prod.category || 'General';
+    document.getElementById('adm-edit-prod-description').value = prod.description || '';
+    document.getElementById('adm-edit-prod-price').value = Number(prod.price || 0);
+    document.getElementById('adm-edit-prod-quantity').value = prod.quantity || '1';
+    document.getElementById('adm-edit-prod-visibility').value = prod.visibility === 'public' ? 'public' : 'private';
+    document.getElementById('adm-edit-prod-barcode').value = prod.barcode || '';
+    document.getElementById('adm-edit-prod-pack').checked = Boolean(prod.is_pack);
+    document.getElementById('adm-edit-prod-image-url').value = prod.image_url || '';
+
+    const mainFile = document.getElementById('adm-edit-prod-file');
+    const extraFiles = document.getElementById('adm-edit-prod-extra-files');
+    if (mainFile) mainFile.value = '';
+    if (extraFiles) extraFiles.value = '';
+
+    editingExtraImages = Array.isArray(prod.extra_images) ? [...prod.extra_images] : [];
+    renderModalMainPreview(prod.image_url || '');
+    renderModalExtraGallery();
+    dialog.showModal();
+  };
+
+  const closeEditProductModal = () => {
+    const dialog = document.getElementById('dialog-adm-product');
+    if (dialog?.open) dialog.close();
+  };
+
+  document.getElementById('btn-close-adm-prod-dialog')?.addEventListener('click', closeEditProductModal);
+  document.getElementById('btn-cancel-adm-prod-dialog')?.addEventListener('click', closeEditProductModal);
+
+  document.getElementById('adm-edit-prod-image-url')?.addEventListener('input', e => {
+    renderModalMainPreview(e.target.value?.trim() || '');
+  });
+
+  document.getElementById('btn-adm-clear-main-image')?.addEventListener('click', () => {
+    const urlInput = document.getElementById('adm-edit-prod-image-url');
+    const fileInput = document.getElementById('adm-edit-prod-file');
+    if (urlInput) urlInput.value = '';
+    if (fileInput) fileInput.value = '';
+    renderModalMainPreview('');
+  });
+
+  document.getElementById('adm-edit-prod-file')?.addEventListener('change', async e => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const dataUrl = await readFileAsDataUrl(file);
+      renderModalMainPreview(dataUrl);
+    } catch (_) {}
+  });
+
+  document.getElementById('adm-edit-extra-gallery')?.addEventListener('click', e => {
+    const rmBtn = e.target.closest('[data-rm-extra-idx]');
+    if (!rmBtn) return;
+    const idx = Number(rmBtn.dataset.rmExtraIdx);
+    if (Number.isInteger(idx)) {
+      editingExtraImages.splice(idx, 1);
+      renderModalExtraGallery();
+    }
+  });
+
+  document.getElementById('form-adm-edit-product')?.addEventListener('submit', async e => {
+    e.preventDefault();
+    const saveBtn = document.getElementById('btn-save-adm-prod-dialog');
+    if (saveBtn) saveBtn.disabled = true;
+    try {
+      const id = Number(document.getElementById('adm-edit-prod-id')?.value);
+      const mainFileInput = document.getElementById('adm-edit-prod-file');
+      const extraFilesInput = document.getElementById('adm-edit-prod-extra-files');
+
+      let imageUrl = document.getElementById('adm-edit-prod-image-url')?.value?.trim() || '';
+      if (mainFileInput?.files?.length) {
+        imageUrl = await fileToUploadedUrl(mainFileInput, { profile: 'product' });
+      }
+
+      let nextExtra = [...editingExtraImages];
+      if (extraFilesInput?.files?.length) {
+        const uploadedExtra = await filesToUploadedMedia(extraFilesInput, { profile: 'product' });
+        nextExtra = [...nextExtra, ...uploadedExtra.map(m => m.url)];
+      }
+
+      const payload = {
+        name: document.getElementById('adm-edit-prod-name')?.value?.trim() || '',
+        category: document.getElementById('adm-edit-prod-category')?.value?.trim() || 'General',
+        description: document.getElementById('adm-edit-prod-description')?.value?.trim() || '',
+        price: Number(document.getElementById('adm-edit-prod-price')?.value || 0),
+        quantity: document.getElementById('adm-edit-prod-quantity')?.value?.trim() || '1',
+        visibility: document.getElementById('adm-edit-prod-visibility')?.value === 'public' ? 'public' : 'private',
+        barcode: document.getElementById('adm-edit-prod-barcode')?.value?.trim() || '',
+        is_pack: Boolean(document.getElementById('adm-edit-prod-pack')?.checked),
+        image_url: imageUrl,
+        extra_images: nextExtra
+      };
+
+      const res = await api(`/api/admin/products/${id}`, { method: 'PUT', body: payload });
+      closeEditProductModal();
+      showStatus(`Producto #${id} e imágenes actualizados.`);
+      await refreshEconomyUI(res.productsEconomy);
+    } catch (err) {
+      showStatus(err.message, true);
+    } finally {
+      if (saveBtn) saveBtn.disabled = false;
+    }
+  });
+
   document.getElementById('adm-prod-tbody')?.addEventListener('click', async e => {
     const btn = e.target.closest('[data-adm-prod-action]');
     if (!btn) return;
     const id = Number(btn.dataset.id);
     const action = btn.dataset.admProdAction;
     const rowEl = document.querySelector(`[data-adm-prod-row="${id}"]`);
+
+    if (action === 'edit') {
+      const prod = (currentEconomy.products || []).find(p => Number(p.id) === id);
+      if (prod) openEditProductModal(prod);
+      return;
+    }
 
     if (action === 'save' && rowEl) {
       const name = rowEl.querySelector('[data-adm-prod-field="name"]')?.value?.trim();
