@@ -1279,6 +1279,44 @@ Jabón de manos`;
     }, u1.token);
     assert.equal(unlinkRes.item.product_id, null);
 
+    // 27. Carga manual Admin (con imagen y store_location) + Economía Global de Productos + comparativa más barato
+    const admCreateProd = await req('/api/admin/products', 'POST', {
+      name: 'Tomate Perita',
+      price: 1800,
+      quantity: '1 kg',
+      category: 'Frutas y verduras',
+      store_location: 'Carrefour',
+      image_url: '/assets/hifa-logo.jpg',
+      visibility: 'public'
+    }, adminLogin.token);
+    assert.equal(admCreateProd.ok, true);
+    assert.equal(admCreateProd.product.store_location, 'Carrefour');
+    assert.equal(admCreateProd.product.couple_id, 0);
+
+    const userCheaperTomato = await req('/api/products', 'POST', {
+      name: 'Tomate Perita',
+      price: 1200,
+      quantity: '1 kg',
+      category: 'Frutas y verduras',
+      store_location: 'Feria',
+      visibility: 'public'
+    }, u1.token);
+    assert.equal(userCheaperTomato.product.store_location, 'Feria');
+
+    const ecoGlobal = await req('/api/products/global-economy?sort=cheapest&limit=20&offset=0', 'GET', null, u1.token);
+    assert.equal(ecoGlobal.ok, true);
+    assert.ok(ecoGlobal.summary.storesCount >= 2);
+    const tomatoCompare = ecoGlobal.cheapestComparisons.find(c => c.name === 'Tomate Perita');
+    assert.ok(tomatoCompare);
+    assert.equal(tomatoCompare.cheapestStore, 'Feria');
+    assert.equal(tomatoCompare.cheapestPrice, 1200);
+    assert.equal(tomatoCompare.highestStore, 'Carrefour');
+    assert.equal(tomatoCompare.savingsAmount, 600);
+
+    const ecoStoreFiltered = await req('/api/products/global-economy?store=Feria', 'GET', null, u1.token);
+    assert.ok(ecoStoreFiltered.items.some(i => i.id === userCheaperTomato.id));
+    assert.ok(ecoStoreFiltered.items.every(i => i.store_location.toLowerCase() === 'feria'));
+
     console.log('✓ Todos los tests de Fase 1, Fase 2, Herramientas, Vercel Serverless, Backups y SpiderWebAPI pasaron correctamente.');
   } finally {
     server.close();

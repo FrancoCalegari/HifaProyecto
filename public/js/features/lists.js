@@ -6,12 +6,23 @@ import { fileToUploadedUrl, filesToUploadedMedia, fileToCompressedDataUrl } from
 
 let cachedLists = [];
 let cachedProducts = [];
-let activeSubTab = 'lists'; // 'lists' | 'products'
+let activeSubTab = 'lists'; // 'lists' | 'products' | 'economy'
 let productFilterText = '';
 let productFilterVisibility = 'all';
 let productFilterCategory = '';
 let keepImportPreview = null;
 let keepPreviewFilter = 'all'; // 'all' | 'included' | 'skipped'
+let globalEcoState = {
+  loaded: false,
+  loading: false,
+  q: '',
+  category: '',
+  store: '',
+  sort: 'recent',
+  offset: 0,
+  limit: 50,
+  data: null
+};
 
 const DEFAULT_CATEGORIES = [
   'Frutas y verduras',
@@ -276,6 +287,7 @@ function renderProductCard(p) {
             </span>
             ${p.is_pack ? '<span class="badge"><i class="fa-solid fa-boxes-stacked" aria-hidden="true"></i> Pack</span>' : ''}
             <span class="badge">${escapeHtml(p.category || 'General')}</span>
+            ${p.store_location ? `<span class="badge"><i class="fa-solid fa-location-dot" aria-hidden="true"></i> ${escapeHtml(p.store_location)}</span>` : ''}
           </div>
           <h3 class="product-title">${escapeHtml(p.name)}</h3>
           <div class="product-price-qty">
@@ -364,16 +376,245 @@ function refreshCategoryFilterOptions() {
 }
 
 function setSubTab(mode) {
-  activeSubTab = mode === 'products' ? 'products' : 'lists';
+  activeSubTab = ['products', 'economy'].includes(mode) ? mode : 'lists';
   const listsPanel = document.getElementById('lists-subpanel');
   const productsPanel = document.getElementById('products-subpanel');
+  const economyPanel = document.getElementById('economy-global-subpanel');
   if (listsPanel) listsPanel.hidden = activeSubTab !== 'lists';
   if (productsPanel) productsPanel.hidden = activeSubTab !== 'products';
+  if (economyPanel) economyPanel.hidden = activeSubTab !== 'economy';
 
   document.querySelectorAll('[data-action="switch-lists-tab"]').forEach(btn => {
     const active = btn.dataset.tabMode === activeSubTab;
     btn.classList.toggle('btn-primary', active);
     btn.setAttribute('aria-selected', String(active));
+  });
+
+  if (activeSubTab === 'economy' && !globalEcoState.loaded && !globalEcoState.loading) {
+    loadGlobalEconomyView();
+  }
+}
+
+async function loadGlobalEconomyView() {
+  const root = document.getElementById('global-economy-content');
+  if (!root) return;
+  globalEcoState.loading = true;
+  root.innerHTML = '<div class="card"><p class="text-muted" style="margin:0;"><i class="fa-solid fa-spinner fa-spin"></i> Cargando economía global de productos...</p></div>';
+
+  try {
+    const qs = new URLSearchParams({
+      q: globalEcoState.q,
+      category: globalEcoState.category,
+      store: globalEcoState.store,
+      sort: globalEcoState.sort,
+      limit: String(globalEcoState.limit),
+      offset: String(globalEcoState.offset)
+    });
+    const res = await api(`/api/products/global-economy?${qs.toString()}`);
+    globalEcoState.data = res;
+    globalEcoState.loaded = true;
+    renderGlobalEconomyView();
+  } catch (err) {
+    root.innerHTML = `<div class="card text-danger"><p style="margin:0;">Error al cargar Economía Global: ${escapeHtml(err.message)}</p></div>`;
+  } finally {
+    globalEcoState.loading = false;
+  }
+}
+
+function renderGlobalEconomyView() {
+  const root = document.getElementById('global-economy-content');
+  const data = globalEcoState.data;
+  if (!root || !data) return;
+
+  const s = data.summary || {};
+  const comparisons = data.cheapestComparisons || [];
+  const storesSummary = data.storesSummary || [];
+  const items = data.items || [];
+  const totalFiltered = Number(data.totalFiltered || 0);
+  const startIdx = totalFiltered === 0 ? 0 : globalEcoState.offset + 1;
+  const endIdx = Math.min(totalFiltered, globalEcoState.offset + items.length);
+  const listOptions = cachedLists.map(l => `<option value="${l.id}">${escapeHtml(l.name)}</option>`).join('');
+
+  root.innerHTML = `
+    <div class="grid-4" style="margin-bottom:1rem;">
+      <div class="stat-box">
+        <span class="text-muted">Productos en Base de Datos</span>
+        <strong style="font-size:1.45rem; color:var(--brand);">${Number(s.totalProducts || 0)}</strong>
+        <small class="text-muted">${Number(s.publicCount || 0)} públicos · ${Number(s.privateCount || 0)} privados</small>
+      </div>
+      <div class="stat-box">
+        <span class="text-muted">Precio Promedio</span>
+        <strong style="font-size:1.35rem;">${formatMoney(s.avgPrice || 0)}</strong>
+        <small class="text-muted">Mín: ${formatMoney(s.minPrice || 0)} · Máx: ${formatMoney(s.maxPrice || 0)}</small>
+      </div>
+      <div class="stat-box">
+        <span class="text-muted">Lugares / Comercios</span>
+        <strong style="font-size:1.35rem; color:var(--ok);">${Number(s.storesCount || 0)}</strong>
+        <small class="text-muted">${Number(s.categoriesCount || 0)} categorías activas</small>
+      </div>
+      <div class="stat-box">
+        <span class="text-muted">Comparativas de Ahorro</span>
+        <strong style="font-size:1.35rem;">${comparisons.length}</strong>
+        <small class="text-muted">Productos con varios precios/lugares</small>
+      </div>
+    </div>
+
+    ${
+      storesSummary.length > 0
+        ? `<section class="card">
+            <h3 style="margin:0 0 0.5rem 0;"><i class="fa-solid fa-store" style="color:var(--brand);"></i> Lugares donde conseguir (clic para filtrar)</h3>
+            <div style="display:flex; flex-wrap:wrap; gap:0.4rem;">
+              <button type="button" class="btn btn-sm ${!globalEcoState.store ? 'btn-primary' : ''}" data-action="eco-pick-store" data-store="">
+                Todos los lugares
+              </button>
+              ${storesSummary
+                .map(
+                  st => `<button type="button" class="btn btn-sm ${normalizeSearchStr(globalEcoState.store) === normalizeSearchStr(st.store_location) ? 'btn-primary' : ''}" data-action="eco-pick-store" data-store="${escapeHtml(st.store_location)}">
+                    <i class="fa-solid fa-location-dot"></i> ${escapeHtml(st.store_location)} (${st.count} · prom ${formatMoney(st.avgPrice)})
+                  </button>`
+                )
+                .join('')}
+            </div>
+          </section>`
+        : ''
+    }
+
+    ${
+      comparisons.length > 0
+        ? `<section class="card">
+            <h3 style="margin:0 0 0.5rem 0;"><i class="fa-solid fa-piggy-bank" style="color:var(--ok);"></i> Dónde está más barato conseguir</h3>
+            <div style="overflow-x:auto;">
+              <table style="width:100%; border-collapse:collapse; font-size:0.86rem;">
+                <thead>
+                  <tr style="border-bottom:2px solid var(--border); text-align:left;">
+                    <th style="padding:0.45rem;">Producto</th>
+                    <th style="padding:0.45rem;">Más barato en</th>
+                    <th style="padding:0.45rem;">Más caro en</th>
+                    <th style="padding:0.45rem;">Ahorro</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${comparisons
+                    .map(
+                      c => `<tr style="border-bottom:1px solid var(--border);">
+                        <td style="padding:0.45rem;"><strong>${escapeHtml(c.name)}</strong> <small class="text-muted">(${c.offersCount} reg.)</small></td>
+                        <td style="padding:0.45rem;"><span class="badge badge-success"><i class="fa-solid fa-location-dot"></i> ${escapeHtml(c.cheapestStore)}</span> <strong>${formatMoney(c.cheapestPrice)}</strong></td>
+                        <td style="padding:0.45rem;"><small class="text-muted">${escapeHtml(c.highestStore)} (${formatMoney(c.highestPrice)})</small></td>
+                        <td style="padding:0.45rem; color:var(--ok); font-weight:700;">-${formatMoney(c.savingsAmount)}</td>
+                      </tr>`
+                    )
+                    .join('')}
+                </tbody>
+              </table>
+            </div>
+          </section>`
+        : ''
+    }
+
+    <section class="card">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.65rem;">
+        <h3 style="margin:0;"><i class="fa-solid fa-table-list"></i> Todos los Productos (${totalFiltered})</h3>
+        <div style="display:flex; gap:0.4rem; flex-wrap:wrap;">
+          <input type="search" id="eco-search-input" value="${escapeHtml(globalEcoState.q)}" placeholder="Buscar producto, lugar, SKU..." style="margin:0; min-width:190px;">
+          <select id="eco-filter-cat" style="margin:0;">
+            <option value="">Todas las categorías</option>
+            ${(data.categories || []).map(c => `<option value="${escapeHtml(c)}" ${c === globalEcoState.category ? 'selected' : ''}>${escapeHtml(c)}</option>`).join('')}
+          </select>
+          <select id="eco-sort-select" style="margin:0;">
+            <option value="recent" ${globalEcoState.sort === 'recent' ? 'selected' : ''}>Más recientes</option>
+            <option value="cheapest" ${globalEcoState.sort === 'cheapest' ? 'selected' : ''}>Más baratos primero</option>
+            <option value="expensive" ${globalEcoState.sort === 'expensive' ? 'selected' : ''}>Más caros primero</option>
+            <option value="name" ${globalEcoState.sort === 'name' ? 'selected' : ''}>Nombre A-Z</option>
+          </select>
+          <button type="button" class="btn btn-sm" data-action="eco-refresh" title="Actualizar datos">
+            <i class="fa-solid fa-rotate"></i>
+          </button>
+        </div>
+      </div>
+
+      ${
+        items.length === 0
+          ? '<p class="text-muted" style="margin:0;">No hay productos que coincidan con estos filtros.</p>'
+          : `<div style="overflow-x:auto;">
+              <table style="width:100%; border-collapse:collapse; font-size:0.86rem;">
+                <thead>
+                  <tr style="border-bottom:2px solid var(--border); text-align:left;">
+                    <th style="padding:0.45rem;">Producto</th>
+                    <th style="padding:0.45rem;">Categoría</th>
+                    <th style="padding:0.45rem;">Lugar donde conseguir</th>
+                    <th style="padding:0.45rem;">Precio</th>
+                    <th style="padding:0.45rem;">Más barato en</th>
+                    <th style="padding:0.45rem; text-align:right;">Sumar</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${items
+                    .map(p => {
+                      const hasCheaperElsewhere =
+                        p.cheapest_store &&
+                        normalizeSearchStr(p.cheapest_store) !== normalizeSearchStr(p.store_location) &&
+                        Number(p.cheapest_price) < Number(p.price);
+                      return `
+                        <tr style="border-bottom:1px solid var(--border);">
+                          <td style="padding:0.45rem;">
+                            ${p.image_url ? `<img src="${escapeHtml(p.image_url)}" alt="" class="list-item-mini-thumb" loading="lazy">` : ''}
+                            <strong>${escapeHtml(p.name)}</strong>
+                            <small class="text-muted">(${escapeHtml(p.quantity || '1')})</small>
+                          </td>
+                          <td style="padding:0.45rem;"><span class="badge">${escapeHtml(p.category || 'General')}</span></td>
+                          <td style="padding:0.45rem;">${p.store_location ? `<i class="fa-solid fa-location-dot" style="color:var(--brand);"></i> ${escapeHtml(p.store_location)}` : '<small class="text-muted">Sin lugar</small>'}</td>
+                          <td style="padding:0.45rem; font-weight:700;">${formatMoney(p.price)}</td>
+                          <td style="padding:0.45rem;">
+                            ${
+                              hasCheaperElsewhere
+                                ? `<span class="badge badge-success">${escapeHtml(p.cheapest_store)} (${formatMoney(p.cheapest_price)})</span>`
+                                : p.cheapest_store
+                                  ? `<small class="text-ok">${escapeHtml(p.cheapest_store)} (mejor precio)</small>`
+                                  : '<small class="text-muted">—</small>'
+                            }
+                          </td>
+                          <td style="padding:0.45rem; text-align:right; white-space:nowrap;">
+                            ${
+                              cachedLists.length > 0
+                                ? `<select data-target-list-for-product="${p.id}" style="margin:0; max-width:130px; padding:0.25rem; font-size:0.78rem;">${listOptions}</select>
+                                   <button type="button" class="btn btn-sm btn-primary" data-action="add-product-to-list" data-id="${p.id}" title="Agregar a lista"><i class="fa-solid fa-cart-plus"></i></button>`
+                                : '<small class="text-muted">Sin listas</small>'
+                            }
+                          </td>
+                        </tr>
+                      `;
+                    })
+                    .join('')}
+                </tbody>
+              </table>
+            </div>
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-top:0.75rem; flex-wrap:wrap; gap:0.5rem;">
+              <small class="text-muted">Mostrando ${startIdx}–${endIdx} de ${totalFiltered}</small>
+              <div style="display:flex; gap:0.4rem;">
+                <button type="button" class="btn btn-sm" data-action="eco-prev-page" ${globalEcoState.offset <= 0 ? 'disabled' : ''}>Anterior</button>
+                <button type="button" class="btn btn-sm" data-action="eco-next-page" ${endIdx >= totalFiltered ? 'disabled' : ''}>Siguiente</button>
+              </div>
+            </div>`
+      }
+    </section>
+  `;
+
+  let searchTimer = null;
+  document.getElementById('eco-search-input')?.addEventListener('input', e => {
+    globalEcoState.q = e.target.value || '';
+    globalEcoState.offset = 0;
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => loadGlobalEconomyView(), 220);
+  });
+  document.getElementById('eco-filter-cat')?.addEventListener('change', e => {
+    globalEcoState.category = e.target.value || '';
+    globalEcoState.offset = 0;
+    loadGlobalEconomyView();
+  });
+  document.getElementById('eco-sort-select')?.addEventListener('change', e => {
+    globalEcoState.sort = e.target.value || 'recent';
+    globalEcoState.offset = 0;
+    loadGlobalEconomyView();
   });
 }
 
@@ -407,6 +648,8 @@ function fillProductModal(product = null, { preserveBarcode = false } = {}) {
   document.getElementById('prod-quantity').value = product?.quantity || '1';
   document.getElementById('prod-is-pack').checked = Boolean(product?.is_pack);
   document.getElementById('prod-category').value = product?.category || 'General';
+  const storeInput = document.getElementById('prod-store-location');
+  if (storeInput) storeInput.value = product?.store_location || '';
   if (!preserveBarcode) {
     document.getElementById('prod-barcode').value = product?.barcode || '';
   }
@@ -457,6 +700,8 @@ async function runBarcodeLookupIntoForm(code, ctx) {
       if (qtyEl && (!qtyEl.value || qtyEl.value === '1')) qtyEl.value = p.quantity || '1';
       if (packEl) packEl.checked = Boolean(p.is_pack);
       if (catEl && (!catEl.value || catEl.value === 'General')) catEl.value = p.category || 'General';
+      const storeEl = document.getElementById('prod-store-location');
+      if (storeEl && !storeEl.value.trim() && p.store_location) storeEl.value = p.store_location;
       if (existingImgEl && !existingImgEl.value && p.image_url) {
         existingImgEl.value = p.image_url;
         if (previewEl && previewEl.hidden) {
@@ -634,6 +879,9 @@ async function renderListsTab(container, ctx) {
       <button type="button" class="btn ${activeSubTab === 'products' ? 'btn-primary' : ''}" role="tab" aria-selected="${activeSubTab === 'products'}" data-action="switch-lists-tab" data-tab-mode="products">
         <i class="fa-solid fa-boxes-stacked"></i> Productos (${cachedProducts.length})
       </button>
+      <button type="button" class="btn ${activeSubTab === 'economy' ? 'btn-primary' : ''}" role="tab" aria-selected="${activeSubTab === 'economy'}" data-action="switch-lists-tab" data-tab-mode="economy">
+        <i class="fa-solid fa-chart-line"></i> Economía Global
+      </button>
     </div>
 
     <!-- SUBPESTAÑA 1: MIS LISTAS -->
@@ -712,6 +960,11 @@ async function renderListsTab(container, ctx) {
       </section>
 
       <div id="products-grid" class="grid-2"></div>
+    </div>
+
+    <!-- SUBPESTAÑA 3: ECONOMÍA GLOBAL DE PRODUCTOS -->
+    <div id="economy-global-subpanel" ${activeSubTab !== 'economy' ? 'hidden' : ''}>
+      <div id="global-economy-content"></div>
     </div>
 
     <!-- Diálogo nativo: Editar Ítem de Lista -->
@@ -919,11 +1172,27 @@ Huevos. 3 maple"></textarea>
           </div>
         </div>
 
-        <div class="field" style="margin-top:0.25rem;">
-          <label style="display:flex; align-items:center; gap:0.5rem; cursor:pointer; font-weight:600;">
-            <input type="checkbox" id="prod-is-pack" name="is_pack">
-            ¿Es un pack / combo de varias unidades?
-          </label>
+        <div class="grid-2">
+          <div class="field">
+            <label for="prod-store-location">Lugar donde conseguir / Comercio</label>
+            <input type="text" id="prod-store-location" name="store_location" list="prod-stores-list" placeholder="Ej: Tadicor, Carrefour, Feria">
+            <datalist id="prod-stores-list">
+              <option value="Tadicor">
+              <option value="Carrefour">
+              <option value="ChangoMás">
+              <option value="Día">
+              <option value="Coto">
+              <option value="Feria">
+              <option value="Verdulería">
+              <option value="Farmacity">
+            </datalist>
+          </div>
+          <div class="field" style="display:flex; align-items:flex-end;">
+            <label style="display:flex; align-items:center; gap:0.5rem; cursor:pointer; font-weight:600; margin-bottom:0.4rem;">
+              <input type="checkbox" id="prod-is-pack" name="is_pack">
+              ¿Es un pack / combo de varias unidades?
+            </label>
+          </div>
         </div>
 
         <div style="display:flex; justify-content:flex-end; gap:0.5rem; margin-top:1rem;">
@@ -938,6 +1207,10 @@ Huevos. 3 maple"></textarea>
 
   refreshCategoryFilterOptions();
   renderProductsGrid();
+  globalEcoState.loaded = false;
+  if (activeSubTab === 'economy') {
+    loadGlobalEconomyView();
+  }
 
   document.getElementById('btn-close-edit-item')?.addEventListener('click', () => {
     document.getElementById('dialog-edit-item')?.close();
@@ -1223,6 +1496,23 @@ export default {
       productFilterCategory = el.dataset.section || '';
       refreshCategoryFilterOptions();
       renderProductsGrid();
+    },
+    'eco-pick-store': (_ctx, el) => {
+      globalEcoState.store = el.dataset.store || '';
+      globalEcoState.offset = 0;
+      loadGlobalEconomyView();
+    },
+    'eco-refresh': () => {
+      globalEcoState.loaded = false;
+      loadGlobalEconomyView();
+    },
+    'eco-prev-page': () => {
+      globalEcoState.offset = Math.max(0, globalEcoState.offset - globalEcoState.limit);
+      loadGlobalEconomyView();
+    },
+    'eco-next-page': () => {
+      globalEcoState.offset += globalEcoState.limit;
+      loadGlobalEconomyView();
     },
     'open-import-keep': () => {
       syncKeepTargetControls();
@@ -1621,6 +1911,7 @@ export default {
           is_pack: Boolean(document.getElementById('prod-is-pack')?.checked),
           category: String(data.category || 'General').trim() || 'General',
           barcode: String(data.barcode || '').trim(),
+          store_location: String(data.store_location || '').trim(),
           image_url: imageUrl,
           extra_images: extraImages,
           visibility: data.visibility === 'public' ? 'public' : 'private',

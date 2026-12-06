@@ -344,6 +344,7 @@ function initDb(customDataDir) {
       extra_images_json TEXT DEFAULT '[]',
       visibility TEXT DEFAULT 'private',
       ocr_raw_text TEXT DEFAULT '',
+      store_location TEXT DEFAULT '',
       created_at TEXT DEFAULT (datetime('now')),
       updated_at TEXT DEFAULT (datetime('now'))
     );
@@ -358,6 +359,7 @@ function initDb(customDataDir) {
   try { db.exec("ALTER TABLE users ADD COLUMN role TEXT DEFAULT 'user'"); } catch (_) {}
   try { db.exec('ALTER TABLE list_items ADD COLUMN product_id INTEGER DEFAULT NULL'); } catch (_) {}
   try { db.exec("ALTER TABLE list_items ADD COLUMN category TEXT DEFAULT ''"); } catch (_) {}
+  try { db.exec("ALTER TABLE products ADD COLUMN store_location TEXT DEFAULT ''"); } catch (_) {}
   const planMigrations = [
     "ALTER TABLE weekly_plans ADD COLUMN description TEXT DEFAULT ''",
     "ALTER TABLE weekly_plans ADD COLUMN location TEXT DEFAULT ''",

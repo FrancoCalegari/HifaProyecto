@@ -2,15 +2,15 @@ import { api } from '../core/api.js';
 import { escapeHtml, formatMoney, showStatus } from '../core/utils.js';
 import { fileToUploadedUrl, filesToUploadedMedia, readFileAsDataUrl } from '../core/upload.js';
 
-const BULK_SAMPLE_CSV = `nombre,precio,cantidad,categoria,barcode,es_pack,descripcion
-Leche Descremada 1L,1850,1 L,Lácteos,7790742000101,no,Larga vida descremada fortificada
-Pack Leche x6,10500,6 x 1L,Lácteos,7790742000102,si,Caja pack ahorro 6 unidades
-Yerba Mate Suave 1kg,4900,1 kg,Almacén,7790387012345,no,Yerba mate elaborada con palo suave
-Café Molido Clásico 500g,13900,500 g,Desayuno y Café,7790123998877,no,Tueste equilibrado apto filtro y cafetera
-Arroz Largo Fino 1kg,2200,1 kg,Almacén,7790555123456,no,Tipo 00000 no se pasa
-Aceite Girasol 1.5L,4400,1.5 L,Almacén,7790060023451,no,Aceite puro de girasol primera prensada
-Detergente Concentrado 750ml,3100,750 ml,Limpieza,7791290001122,no,Rendidor antigrasa neutro
-Papel Higiénico Pack x24,14800,24 rollos,Limpieza,7792000112233,si,Doble hoja suave 30m cada rollo`;
+const BULK_SAMPLE_CSV = `nombre,precio,cantidad,categoria,barcode,es_pack,lugar,descripcion
+Leche Descremada 1L,1850,1 L,Lácteos,7790742000101,no,Tadicor,Larga vida descremada fortificada
+Pack Leche x6,10500,6 x 1L,Lácteos,7790742000102,si,Tadicor,Caja pack ahorro 6 unidades
+Yerba Mate Suave 1kg,4900,1 kg,Almacén,7790387012345,no,Carrefour,Yerba mate elaborada con palo suave
+Café Molido Clásico 500g,13900,500 g,Desayuno y Café,7790123998877,no,Carrefour,Tueste equilibrado apto filtro y cafetera
+Arroz Largo Fino 1kg,2200,1 kg,Almacén,7790555123456,no,Día,Tipo 00000 no se pasa
+Manzana Roja 1kg,2600,1 kg,Frutas y verduras,,no,Feria,Manzanas frescas de estación
+Detergente Concentrado 750ml,3100,750 ml,Limpieza,7791290001122,no,Química,Rendidor antigrasa neutro
+Papel Higiénico Pack x24,14800,24 rollos,Limpieza,7792000112233,si,Tadicor,Doble hoja suave 30m cada rollo`;
 
 let currentEconomy = { summary: {}, categories: [], products: [] };
 let filterText = '';
@@ -57,7 +57,7 @@ function renderProductsTableRows() {
           </td>
           <td style="padding:0.5rem 0.4rem; min-width:170px;">
             <input type="text" data-adm-prod-field="name" data-id="${p.id}" value="${escapeHtml(p.name)}" style="margin:0; padding:0.3rem 0.45rem; font-size:0.85rem; width:100%;">
-            <small class="text-muted">${p.barcode ? `SKU: <code>${escapeHtml(p.barcode)}</code>` : 'Sin SKU'} · Cant: ${escapeHtml(p.quantity || '1')}${p.is_pack ? ' · Pack' : ''}</small>
+            <small class="text-muted">${p.barcode ? `SKU: <code>${escapeHtml(p.barcode)}</code>` : 'Sin SKU'} · Cant: ${escapeHtml(p.quantity || '1')}${p.is_pack ? ' · Pack' : ''}${p.store_location ? ` · <i class="fa-solid fa-location-dot"></i> ${escapeHtml(p.store_location)}` : ''}</small>
           </td>
           <td style="padding:0.5rem 0.4rem; min-width:120px;">
             <input type="text" data-adm-prod-field="category" data-id="${p.id}" value="${escapeHtml(p.category || 'General')}" style="margin:0; padding:0.3rem 0.45rem; font-size:0.85rem; width:100%;">
@@ -103,9 +103,14 @@ export function renderAdminProductsEconomySection(economyData) {
             Supervisa precios globales, ajusta valores masivamente por categoría y carga productos públicos en lote para todo el sistema.
           </p>
         </div>
-        <button type="button" class="btn btn-sm" id="btn-adm-refresh-prod-economy">
-          <i class="fa-solid fa-rotate"></i> Actualizar Analítica
-        </button>
+        <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
+          <button type="button" class="btn btn-sm btn-primary" id="btn-adm-new-product">
+            <i class="fa-solid fa-plus"></i> Nuevo Producto Manual
+          </button>
+          <button type="button" class="btn btn-sm" id="btn-adm-refresh-prod-economy">
+            <i class="fa-solid fa-rotate"></i> Actualizar Analítica
+          </button>
+        </div>
       </div>
 
       <!-- KPIs globales -->
@@ -361,10 +366,24 @@ export function renderAdminProductsEconomySection(economyData) {
             </div>
           </div>
 
-          <div class="grid-2" style="align-items:center;">
+          <div class="grid-3" style="align-items:center;">
             <div class="field">
               <label for="adm-edit-prod-barcode">Código de barras / SKU</label>
               <input type="text" id="adm-edit-prod-barcode" name="barcode">
+            </div>
+            <div class="field">
+              <label for="adm-edit-prod-store">Lugar donde conseguir</label>
+              <input type="text" id="adm-edit-prod-store" name="store_location" list="adm-stores-list" placeholder="Ej: Tadicor, Carrefour, Feria">
+              <datalist id="adm-stores-list">
+                <option value="Tadicor">
+                <option value="Carrefour">
+                <option value="ChangoMás">
+                <option value="Día">
+                <option value="Coto">
+                <option value="Feria">
+                <option value="Verdulería">
+                <option value="Farmacity">
+              </datalist>
             </div>
             <div class="field">
               <label style="display:flex; align-items:center; gap:0.45rem; cursor:pointer; font-weight:600;">
@@ -532,30 +551,42 @@ export function bindAdminProductsEconomyEvents(container, rerenderSection) {
       .join('');
   };
 
-  const openEditProductModal = prod => {
+  const openEditProductModal = (prod = null) => {
     const dialog = document.getElementById('dialog-adm-product');
-    if (!dialog || !prod) return;
-    document.getElementById('adm-edit-prod-id').value = prod.id;
-    document.getElementById('adm-edit-prod-name').value = prod.name || '';
-    document.getElementById('adm-edit-prod-category').value = prod.category || 'General';
-    document.getElementById('adm-edit-prod-description').value = prod.description || '';
-    document.getElementById('adm-edit-prod-price').value = Number(prod.price || 0);
-    document.getElementById('adm-edit-prod-quantity').value = prod.quantity || '1';
-    document.getElementById('adm-edit-prod-visibility').value = prod.visibility === 'public' ? 'public' : 'private';
-    document.getElementById('adm-edit-prod-barcode').value = prod.barcode || '';
-    document.getElementById('adm-edit-prod-pack').checked = Boolean(prod.is_pack);
-    document.getElementById('adm-edit-prod-image-url').value = prod.image_url || '';
+    if (!dialog) return;
+    const isEdit = Boolean(prod && prod.id);
+    const titleEl = document.getElementById('dialog-adm-product-title');
+    if (titleEl) {
+      titleEl.innerHTML = isEdit
+        ? '<i class="fa-solid fa-images" style="color:var(--brand);"></i> Editar Producto e Imágenes'
+        : '<i class="fa-solid fa-plus" style="color:var(--brand);"></i> Cargar Nuevo Producto Público';
+    }
+    document.getElementById('adm-edit-prod-id').value = isEdit ? prod.id : '';
+    document.getElementById('adm-edit-prod-name').value = prod?.name || '';
+    document.getElementById('adm-edit-prod-category').value = prod?.category || 'General';
+    document.getElementById('adm-edit-prod-description').value = prod?.description || '';
+    document.getElementById('adm-edit-prod-price').value = prod?.price !== undefined ? Number(prod.price) : '';
+    document.getElementById('adm-edit-prod-quantity').value = prod?.quantity || '1';
+    document.getElementById('adm-edit-prod-visibility').value = prod?.visibility === 'private' ? 'private' : 'public';
+    document.getElementById('adm-edit-prod-barcode').value = prod?.barcode || '';
+    document.getElementById('adm-edit-prod-store').value = prod?.store_location || '';
+    document.getElementById('adm-edit-prod-pack').checked = Boolean(prod?.is_pack);
+    document.getElementById('adm-edit-prod-image-url').value = prod?.image_url || '';
 
     const mainFile = document.getElementById('adm-edit-prod-file');
     const extraFiles = document.getElementById('adm-edit-prod-extra-files');
     if (mainFile) mainFile.value = '';
     if (extraFiles) extraFiles.value = '';
 
-    editingExtraImages = Array.isArray(prod.extra_images) ? [...prod.extra_images] : [];
-    renderModalMainPreview(prod.image_url || '');
+    editingExtraImages = Array.isArray(prod?.extra_images) ? [...prod.extra_images] : [];
+    renderModalMainPreview(prod?.image_url || '');
     renderModalExtraGallery();
     dialog.showModal();
   };
+
+  document.getElementById('btn-adm-new-product')?.addEventListener('click', () => {
+    openEditProductModal(null);
+  });
 
   const closeEditProductModal = () => {
     const dialog = document.getElementById('dialog-adm-product');
@@ -622,16 +653,19 @@ export function bindAdminProductsEconomyEvents(container, rerenderSection) {
         description: document.getElementById('adm-edit-prod-description')?.value?.trim() || '',
         price: Number(document.getElementById('adm-edit-prod-price')?.value || 0),
         quantity: document.getElementById('adm-edit-prod-quantity')?.value?.trim() || '1',
-        visibility: document.getElementById('adm-edit-prod-visibility')?.value === 'public' ? 'public' : 'private',
+        visibility: document.getElementById('adm-edit-prod-visibility')?.value === 'private' ? 'private' : 'public',
         barcode: document.getElementById('adm-edit-prod-barcode')?.value?.trim() || '',
+        store_location: document.getElementById('adm-edit-prod-store')?.value?.trim() || '',
         is_pack: Boolean(document.getElementById('adm-edit-prod-pack')?.checked),
         image_url: imageUrl,
         extra_images: nextExtra
       };
 
-      const res = await api(`/api/admin/products/${id}`, { method: 'PUT', body: payload });
+      const res = id
+        ? await api(`/api/admin/products/${id}`, { method: 'PUT', body: payload })
+        : await api('/api/admin/products', { method: 'POST', body: payload });
       closeEditProductModal();
-      showStatus(`Producto #${id} e imágenes actualizados.`);
+      showStatus(id ? `Producto #${id} e imágenes actualizados.` : `Producto "${payload.name}" creado en el catálogo.`);
       await refreshEconomyUI(res.productsEconomy);
     } catch (err) {
       showStatus(err.message, true);

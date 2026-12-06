@@ -256,6 +256,52 @@ module.exports = async function handle(c) {
     }
   }
 
+  if (apiPath === '/api/admin/products' && req.method === 'POST') {
+    const body = await c.body();
+    const name = String(body?.name || '').trim();
+    if (!name) return send(400, { error: 'Nombre del producto requerido.' });
+
+    const description = String(body.description || '').trim();
+    const parsedPrice = Number(body.price);
+    const price = Number.isFinite(parsedPrice) && parsedPrice >= 0 ? Math.round(parsedPrice * 100) / 100 : 0;
+    const quantity = String(body.quantity ?? '1').trim() || '1';
+    const isPack =
+      body.is_pack === true || body.is_pack === 1 || body.is_pack === '1' || body.is_pack === 'on' ? 1 : 0;
+    const category = String(body.category || 'General').trim() || 'General';
+    const barcode = String(body.barcode || '').trim();
+    const storeLocation = String(body.store_location || '').trim();
+    const imageUrl = String(body.image_url || '').trim();
+    const extraImages = (Array.isArray(body.extra_images) ? body.extra_images : safeJson(body.extra_images, []))
+      .map(u => String(u || '').trim())
+      .filter(Boolean);
+    const visibility = body.visibility === 'private' ? 'private' : 'public';
+
+    const info = db
+      .prepare(`
+        INSERT INTO products (
+          couple_id, created_by, name, description, price, quantity, is_pack,
+          category, barcode, image_url, extra_images_json, visibility, ocr_raw_text, store_location
+        ) VALUES (0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?)
+      `)
+      .run(
+        user.id,
+        name,
+        description,
+        price,
+        quantity,
+        isPack,
+        category,
+        barcode,
+        imageUrl,
+        JSON.stringify(extraImages),
+        visibility,
+        storeLocation
+      );
+
+    const created = hydrateAdminProduct(db.prepare('SELECT * FROM products WHERE id = ?').get(Number(info.lastInsertRowid)));
+    return send(201, { ok: true, id: created.id, product: created, productsEconomy: getAdminProductsEconomy(db) });
+  }
+
   const adminProdMatch = apiPath.match(/^\/api\/admin\/products\/(\d+)$/);
   if (adminProdMatch && req.method === 'PUT') {
     const id = Number(adminProdMatch[1]);
@@ -279,6 +325,7 @@ module.exports = async function handle(c) {
         : existing.is_pack;
     const category = body.category !== undefined ? String(body.category).trim() || 'General' : existing.category;
     const barcode = body.barcode !== undefined ? String(body.barcode).trim() : existing.barcode;
+    const storeLocation = body.store_location !== undefined ? String(body.store_location).trim() : (existing.store_location || '');
     const imageUrl = body.image_url !== undefined ? String(body.image_url).trim() : existing.image_url;
     const rawExtra = body.extra_images !== undefined ? body.extra_images : safeJson(existing.extra_images_json, []);
     const extraImages = (Array.isArray(rawExtra) ? rawExtra : safeJson(rawExtra, []))
@@ -290,7 +337,7 @@ module.exports = async function handle(c) {
     db.prepare(`
       UPDATE products SET
         name = ?, description = ?, price = ?, quantity = ?, is_pack = ?, category = ?,
-        barcode = ?, image_url = ?, extra_images_json = ?, visibility = ?, updated_at = datetime('now')
+        barcode = ?, store_location = ?, image_url = ?, extra_images_json = ?, visibility = ?, updated_at = datetime('now')
       WHERE id = ?
     `).run(
       name,
@@ -300,6 +347,7 @@ module.exports = async function handle(c) {
       isPack,
       category,
       barcode,
+      storeLocation,
       imageUrl,
       JSON.stringify(extraImages),
       visibility,

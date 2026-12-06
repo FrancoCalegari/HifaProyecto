@@ -1,4 +1,5 @@
 const { safeJson } = require('../lib/helpers');
+const { normalizeText } = require('../lib/keep-importer');
 
 function hydrateProduct(row, coupleId) {
   if (!row) return row;
@@ -8,6 +9,7 @@ function hydrateProduct(row, coupleId) {
     is_pack: Boolean(row.is_pack),
     extra_images: safeJson(row.extra_images_json, []),
     visibility: row.visibility === 'public' ? 'public' : 'private',
+    store_location: String(row.store_location || '').trim(),
     can_edit: Number(row.couple_id) === Number(coupleId)
   };
 }
@@ -106,6 +108,143 @@ module.exports = async function handle(c) {
     return send(200, { products: hydrated });
   }
 
+  // 3b. Economía Global optimizada + comparativa de lugar más barato donde conseguir cada producto
+  if (apiPath === '/api/products/global-economy' && req.method === 'GET') {
+    const q = normalizeText(urlObj.searchParams.get('q') || '');
+    const catFilter = normalizeText(urlObj.searchParams.get('category') || '');
+    const storeFilter = normalizeText(urlObj.searchParams.get('store') || '');
+    const sortBy = String(urlObj.searchParams.get('sort') || 'recent').trim();
+    const limit = Math.min(200, Math.max(1, Number(urlObj.searchParams.get('limit') || 60)));
+    const offset = Math.max(0, Number(urlObj.searchParams.get('offset') || 0));
+
+    const allRows = db
+      .prepare(
+        `SELECT id, couple_id, name, description, price, quantity, is_pack, category, barcode, image_url, visibility, store_location, updated_at
+         FROM products
+         WHERE couple_id = ? OR visibility = 'public'
+         ORDER BY id DESC`
+      )
+      .all(coupleId)
+      .map(r => hydrateProduct(r, coupleId));
+
+    const prices = allRows.map(p => Number(p.price || 0)).filter(n => n > 0);
+    const publicCount = allRows.filter(p => p.visibility === 'public').length;
+    const privateCount = allRows.length - publicCount;
+
+    const storeBuckets = new Map();
+    const categoriesSet = new Set();
+    const storesSet = new Set();
+    const compareGroups = new Map();
+
+    for (const p of allRows) {
+      if (p.category) categoriesSet.add(p.category);
+      if (p.store_location) {
+        storesSet.add(p.store_location);
+        const sKey = normalizeText(p.store_location);
+        if (!storeBuckets.has(sKey)) {
+          storeBuckets.set(sKey, { store_location: p.store_location, count: 0, prices: [] });
+        }
+        const sb = storeBuckets.get(sKey);
+        sb.count++;
+        if (p.price > 0) sb.prices.push(p.price);
+      }
+
+      if (p.price > 0) {
+        const gKey = p.barcode ? `bc:${p.barcode.toLowerCase()}` : `nm:${normalizeText(p.name)}`;
+        if (gKey && gKey !== 'nm:') {
+          if (!compareGroups.has(gKey)) compareGroups.set(gKey, []);
+          compareGroups.get(gKey).push(p);
+        }
+      }
+    }
+
+    const cheapestByGroupKey = new Map();
+    const cheapestComparisons = [];
+    for (const [gKey, group] of compareGroups.entries()) {
+      const sorted = group.slice().sort((a, b) => a.price - b.price);
+      const cheapest = sorted[0];
+      const highest = sorted[sorted.length - 1];
+      cheapestByGroupKey.set(gKey, cheapest);
+      const distinctPlaces = new Set(group.map(x => normalizeText(x.store_location || 'Sin especificar')));
+      if (group.length >= 2 && (distinctPlaces.size >= 2 || highest.price > cheapest.price)) {
+        cheapestComparisons.push({
+          key: gKey,
+          name: cheapest.name,
+          barcode: cheapest.barcode,
+          category: cheapest.category,
+          cheapestStore: cheapest.store_location || 'Sin especificar',
+          cheapestPrice: cheapest.price,
+          highestStore: highest.store_location || 'Sin especificar',
+          highestPrice: highest.price,
+          savingsAmount: Math.round((highest.price - cheapest.price) * 100) / 100,
+          offersCount: group.length,
+          offers: sorted.slice(0, 5).map(o => ({
+            id: o.id,
+            store_location: o.store_location || 'Sin especificar',
+            price: o.price,
+            quantity: o.quantity
+          }))
+        });
+      }
+    }
+    cheapestComparisons.sort((a, b) => b.savingsAmount - a.savingsAmount || a.name.localeCompare(b.name));
+
+    const enriched = allRows.map(p => {
+      const gKey = p.barcode ? `bc:${p.barcode.toLowerCase()}` : `nm:${normalizeText(p.name)}`;
+      const best = cheapestByGroupKey.get(gKey);
+      return {
+        ...p,
+        cheapest_store: best?.store_location || '',
+        cheapest_price: best ? best.price : p.price
+      };
+    });
+
+    const filtered = enriched.filter(p => {
+      if (catFilter && normalizeText(p.category) !== catFilter) return false;
+      if (storeFilter && normalizeText(p.store_location) !== storeFilter) return false;
+      if (q) {
+        const hay = normalizeText(`${p.name} ${p.description} ${p.category} ${p.barcode} ${p.store_location}`);
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    if (sortBy === 'cheapest') filtered.sort((a, b) => a.price - b.price || a.name.localeCompare(b.name));
+    else if (sortBy === 'expensive') filtered.sort((a, b) => b.price - a.price || a.name.localeCompare(b.name));
+    else if (sortBy === 'name') filtered.sort((a, b) => a.name.localeCompare(b.name));
+
+    const storesSummary = Array.from(storeBuckets.values())
+      .map(b => ({
+        store_location: b.store_location,
+        count: b.count,
+        avgPrice: b.prices.length ? Math.round((b.prices.reduce((a, c) => a + c, 0) / b.prices.length) * 100) / 100 : 0,
+        minPrice: b.prices.length ? Math.min(...b.prices) : 0
+      }))
+      .sort((a, b) => b.count - a.count || a.avgPrice - b.avgPrice);
+
+    return send(200, {
+      ok: true,
+      summary: {
+        totalProducts: allRows.length,
+        publicCount,
+        privateCount,
+        avgPrice: prices.length ? Math.round((prices.reduce((a, b) => a + b, 0) / prices.length) * 100) / 100 : 0,
+        minPrice: prices.length ? Math.min(...prices) : 0,
+        maxPrice: prices.length ? Math.max(...prices) : 0,
+        storesCount: storesSummary.length,
+        categoriesCount: categoriesSet.size
+      },
+      categories: Array.from(categoriesSet).sort((a, b) => a.localeCompare(b)),
+      stores: Array.from(storesSet).sort((a, b) => a.localeCompare(b)),
+      storesSummary,
+      cheapestComparisons: cheapestComparisons.slice(0, 20),
+      totalFiltered: filtered.length,
+      limit,
+      offset,
+      items: filtered.slice(offset, offset + limit)
+    });
+  }
+
   // 4. Crear producto
   if (apiPath === '/api/products' && req.method === 'POST') {
     const body = await c.body();
@@ -122,14 +261,15 @@ module.exports = async function handle(c) {
     const imageUrl = String(body.image_url || '').trim();
     const extraImages = normalizeExtraImages(body.extra_images);
     const visibility = body.visibility === 'public' ? 'public' : 'private';
-    const ocrRaw = String(body.ocr_raw_text || '').trim();
+    const ocrRaw = body.ocr_raw_text !== undefined ? String(body.ocr_raw_text).trim() : '';
+    const storeLocation = body.store_location !== undefined ? String(body.store_location).trim() : '';
 
     const info = db
       .prepare(`
         INSERT INTO products (
           couple_id, created_by, name, description, price, quantity, is_pack,
-          category, barcode, image_url, extra_images_json, visibility, ocr_raw_text
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          category, barcode, image_url, extra_images_json, visibility, ocr_raw_text, store_location
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `)
       .run(
         coupleId,
@@ -144,7 +284,8 @@ module.exports = async function handle(c) {
         imageUrl,
         JSON.stringify(extraImages),
         visibility,
-        ocrRaw
+        ocrRaw,
+        storeLocation
       );
 
     const created = hydrateProduct(
@@ -184,11 +325,13 @@ module.exports = async function handle(c) {
     const visibility =
       body.visibility !== undefined ? (body.visibility === 'public' ? 'public' : 'private') : existing.visibility;
     const ocrRaw = body.ocr_raw_text !== undefined ? String(body.ocr_raw_text).trim() : existing.ocr_raw_text;
+    const storeLocation =
+      body.store_location !== undefined ? String(body.store_location).trim() : (existing.store_location || '');
 
     db.prepare(`
       UPDATE products SET
         name = ?, description = ?, price = ?, quantity = ?, is_pack = ?, category = ?,
-        barcode = ?, image_url = ?, extra_images_json = ?, visibility = ?, ocr_raw_text = ?,
+        barcode = ?, image_url = ?, extra_images_json = ?, visibility = ?, ocr_raw_text = ?, store_location = ?,
         updated_at = datetime('now')
       WHERE id = ? AND couple_id = ?
     `).run(
@@ -203,6 +346,7 @@ module.exports = async function handle(c) {
       JSON.stringify(extraImages),
       visibility,
       ocrRaw,
+      storeLocation,
       id,
       coupleId
     );
