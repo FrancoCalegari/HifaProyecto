@@ -272,6 +272,23 @@ async function runEndpointAudit() {
       const dl = await callApi(`/api/lists/${l.data.id}`, 'DELETE', null, t1);
       expect(dl.status === 200, 'DELETE list failed');
 
+      // Google Keep import preview + commit
+      const keepPrev = await callApi('/api/lists/import-keep/preview', 'POST', {
+        rawText: 'Compras Keep\nLimpieza\nCloro 2\nLevadura. No'
+      }, t1);
+      expect(keepPrev.status === 200 && keepPrev.data.preview.stats.toBuyCount === 1, 'POST /api/lists/import-keep/preview failed');
+      const keepCommit = await callApi('/api/lists/import-keep/commit', 'POST', {
+        targetMode: 'single',
+        listTitle: 'Keep Auditoría',
+        items: keepPrev.data.preview.items
+      }, t1);
+      expect(keepCommit.status === 201 && keepCommit.data.importedCount === 1, 'POST /api/lists/import-keep/commit failed');
+      const badPdf = await callApi('/api/lists/import-keep/preview', 'POST', {
+        pdfBase64: Buffer.from('invalid-pdf').toString('base64')
+      }, t1);
+      expect(badPdf.status === 400, 'Invalid PDF guard failed');
+      await callApi(`/api/lists/${keepCommit.data.createdListIds[0]}`, 'DELETE', null, t1);
+
       // Products CRUD, barcode lookup, AI/OCR scan prep & private vs public visibility isolation
       const pPriv = await callApi('/api/products', 'POST', {
         name: 'Aceite Privado',

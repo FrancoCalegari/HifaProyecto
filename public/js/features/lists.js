@@ -10,6 +10,8 @@ let activeSubTab = 'lists'; // 'lists' | 'products'
 let productFilterText = '';
 let productFilterVisibility = 'all';
 let productFilterCategory = '';
+let keepImportPreview = null;
+let keepPreviewFilter = 'all'; // 'all' | 'included' | 'skipped'
 
 const DEFAULT_CATEGORIES = [
   'Almacén',
@@ -124,6 +126,7 @@ function renderListCardInner(l) {
                     <input type="checkbox" data-action="toggle-list-item" data-id="${item.id}" data-list-id="${l.id}" ${item.checked ? 'checked' : ''}>
                     <span style="overflow-wrap:anywhere; ${item.checked ? 'text-decoration:line-through; opacity:0.6;' : ''}">
                       <strong>${escapeHtml(item.name)}</strong> (${escapeHtml(item.quantity)}) — ${formatMoney(item.price)}
+                      ${item.category ? `<span class="badge list-item-cat-badge">${escapeHtml(item.category)}</span>` : ''}
                     </span>
                   </label>
                   <div style="display:flex; gap:0.35rem; align-items:center; flex-shrink:0;">
@@ -416,6 +419,136 @@ async function runBarcodeLookupIntoForm(code, ctx) {
   }
 }
 
+function renderKeepPreviewBody() {
+  const wrap = document.getElementById('keep-preview-body');
+  const titleInput = document.getElementById('keep-list-title');
+  const step2El = document.getElementById('keep-preview-section');
+  const commitBtn = document.getElementById('btn-commit-keep-import');
+  const statsEl = document.getElementById('keep-preview-stats');
+  if (!wrap || !step2El) return;
+
+  if (!keepImportPreview || !Array.isArray(keepImportPreview.items)) {
+    step2El.hidden = true;
+    if (commitBtn) commitBtn.disabled = true;
+    return;
+  }
+
+  step2El.hidden = false;
+  if (titleInput && !titleInput.dataset.userEdited) {
+    titleInput.value = keepImportPreview.suggestedTitle || 'Lista Google Keep';
+  }
+
+  const items = keepImportPreview.items;
+  const includedCount = items.filter(i => i.included).length;
+  const skippedCount = items.filter(i => !i.included).length;
+  const matchedCount = items.filter(i => Boolean(i.product_id)).length;
+  const dupCount = items.filter(i => i.is_duplicate).length;
+
+  if (commitBtn) {
+    commitBtn.disabled = includedCount === 0;
+    commitBtn.innerHTML = `<i class="fa-solid fa-check"></i> Importar (${includedCount})`;
+  }
+
+  if (statsEl) {
+    statsEl.innerHTML = `
+      <span class="badge badge-success">${includedCount} a importar</span>
+      <span class="badge">${skippedCount} omitidos (No/Nunca/Tachados)</span>
+      ${matchedCount > 0 ? `<span class="badge">${matchedCount} con precio de Productos</span>` : ''}
+      ${dupCount > 0 ? `<span class="badge badge-warn">${dupCount} repetidos</span>` : ''}
+    `;
+  }
+
+  document.querySelectorAll('[data-action="filter-keep-preview"]').forEach(btn => {
+    btn.classList.toggle('btn-primary', btn.dataset.filter === keepPreviewFilter);
+  });
+
+  const visible = items.filter(item => {
+    if (keepPreviewFilter === 'included') return Boolean(item.included);
+    if (keepPreviewFilter === 'skipped') return !item.included;
+    return true;
+  });
+
+  if (visible.length === 0) {
+    wrap.innerHTML = '<p class="text-muted" style="margin:0.5rem 0;">No hay ítems en este filtro.</p>';
+    return;
+  }
+
+  wrap.innerHTML = visible
+    .map(item => {
+      const idx = item.index;
+      const isNo = item.status === 'skip_no';
+      const isCheckedMark = item.status === 'checked';
+      return `
+        <div class="keep-preview-row ${item.included ? '' : 'keep-row-excluded'}" data-keep-row="${idx}">
+          <label class="keep-row-check">
+            <input type="checkbox" data-keep-field="included" data-keep-idx="${idx}" ${item.included ? 'checked' : ''} aria-label="Incluir ${escapeHtml(item.name)}">
+          </label>
+          <div class="keep-row-fields">
+            <input type="text" data-keep-field="name" data-keep-idx="${idx}" value="${escapeHtml(item.name)}" placeholder="Producto" aria-label="Nombre">
+            <input type="text" data-keep-field="quantity" data-keep-idx="${idx}" value="${escapeHtml(item.quantity)}" placeholder="Cant." aria-label="Cantidad">
+            <input type="text" data-keep-field="category" data-keep-idx="${idx}" value="${escapeHtml(item.category || item.section || '')}" placeholder="Sección" aria-label="Sección">
+            <input type="number" step="0.01" min="0" data-keep-field="price" data-keep-idx="${idx}" value="${Number(item.price || 0)}" placeholder="Precio" aria-label="Precio">
+          </div>
+          <div class="keep-row-badges">
+            ${isNo ? '<span class="badge" title="Detectado como No/Nunca en Keep">No/Nunca</span>' : ''}
+            ${isCheckedMark ? '<span class="badge" title="Detectado tachado o [x]">Tachado [x]</span>' : ''}
+            ${item.product_id ? '<span class="badge badge-success" title="Vinculado al catálogo Productos">Producto</span>' : ''}
+            ${item.is_duplicate ? '<span class="badge badge-warn" title="Nombre repetido en la nota">Repetido</span>' : ''}
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+}
+
+function syncKeepTargetControls() {
+  const mode = document.getElementById('keep-target-mode')?.value || 'single';
+  const existingWrap = document.getElementById('keep-existing-list-wrap');
+  const existingSelect = document.getElementById('keep-existing-list-select');
+  const titleWrap = document.getElementById('keep-list-title-wrap');
+  const mergeWrap = document.getElementById('keep-merge-sections-wrap');
+
+  if (existingWrap) existingWrap.hidden = mode !== 'existing';
+  if (titleWrap) titleWrap.hidden = mode === 'existing';
+  if (mergeWrap) mergeWrap.hidden = mode !== 'per_section';
+
+  if (existingSelect) {
+    const prev = existingSelect.value;
+    existingSelect.innerHTML =
+      cachedLists.length > 0
+        ? cachedLists
+            .map(l => `<option value="${l.id}" ${String(l.id) === String(prev) ? 'selected' : ''}>${escapeHtml(l.name)}</option>`)
+            .join('')
+        : '<option value="">No hay listas creadas</option>';
+  }
+}
+
+async function runKeepPreview(ctx) {
+  const rawText = document.getElementById('keep-raw-text')?.value || '';
+  const includeNegatedAs = document.getElementById('keep-include-negated')?.value || 'skip';
+  if (!rawText.trim()) {
+    ctx.showStatus('Pega la lista de Google Keep o selecciona un archivo .txt/.json.', true);
+    return;
+  }
+
+  const btn = document.getElementById('btn-preview-keep-import');
+  if (btn) btn.disabled = true;
+  try {
+    const res = await api('/api/lists/import-keep/preview', {
+      method: 'POST',
+      body: { rawText, includeNegatedAs }
+    });
+    keepImportPreview = res.preview;
+    keepPreviewFilter = 'all';
+    const titleInput = document.getElementById('keep-list-title');
+    if (titleInput) delete titleInput.dataset.userEdited;
+    renderKeepPreviewBody();
+    syncKeepTargetControls();
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
 async function renderListsTab(container, ctx) {
   const [listsRes, productsRes] = await Promise.all([api('/api/lists'), api('/api/products')]);
   cachedLists = (listsRes.lists || []).map(l => {
@@ -438,7 +571,12 @@ async function renderListsTab(container, ctx) {
     <!-- SUBPESTAÑA 1: MIS LISTAS -->
     <div id="lists-subpanel" ${activeSubTab !== 'lists' ? 'hidden' : ''}>
       <section class="card">
-        <h2><i class="fa-solid fa-cart-shopping"></i> Sistema de Listas Compartidas (Compras, Supermercado, etc.)</h2>
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.65rem; margin-bottom:0.75rem;">
+          <h2 style="margin:0;"><i class="fa-solid fa-cart-shopping"></i> Sistema de Listas Compartidas (Compras, Supermercado, etc.)</h2>
+          <button type="button" class="btn" data-action="open-import-keep" title="Importar nota o checklist copiada desde Google Keep">
+            <i class="fa-solid fa-file-import"></i> Importar de Keep
+          </button>
+        </div>
         <form id="form-new-list" style="display:flex; gap:0.75rem; flex-wrap:wrap; align-items:flex-end;">
           <div class="field" style="flex:1; margin:0;">
             <label for="list-name">Nombre de nueva lista *</label>
@@ -520,11 +658,105 @@ async function renderListsTab(container, ctx) {
             <input type="text" id="edit-item-qty" name="quantity">
           </div>
         </div>
+        <div class="field">
+          <label for="edit-item-category">Sección / Categoría (opcional)</label>
+          <input type="text" id="edit-item-category" name="category" placeholder="Ej: Limpieza, Feria, Fríos comida">
+        </div>
         <div style="display:flex; justify-content:flex-end; gap:0.5rem; margin-top:1rem;">
           <button type="button" class="btn" data-action="close-edit-item-dialog" id="btn-close-edit-item">Cancelar</button>
           <button type="submit" class="btn btn-primary">Guardar Cambios</button>
         </div>
       </form>
+    </dialog>
+
+    <!-- Diálogo nativo: Importar Lista desde Google Keep -->
+    <dialog id="dialog-import-keep" class="import-keep-dialog" aria-labelledby="dialog-import-keep-title">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; margin-bottom:0.75rem;">
+        <h2 id="dialog-import-keep-title" style="margin:0;"><i class="fa-solid fa-file-import" style="color:var(--brand);"></i> Importar Lista desde Google Keep</h2>
+        <button type="button" class="btn btn-sm" data-action="close-import-keep" aria-label="Cerrar"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <p class="text-muted" style="margin-top:0;">
+        Pega el texto copiado desde Google Keep o sube un archivo <code>.txt</code>, <code>.json</code> (Google Takeout) o <code>.pdf</code>. Detecta secciones, cantidades, líneas tachadas y marcas <code>No</code> / <code>N9</code> / <code>Nunca</code>.
+      </p>
+
+      <div class="grid-2">
+        <div class="field">
+          <label for="keep-target-mode">Destino al importar</label>
+          <select id="keep-target-mode">
+            <option value="single">Una sola lista (conservando secciones)</option>
+            <option value="per_section">Una lista separada por cada sección</option>
+            <option value="existing">Agregar a una lista existente</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="keep-include-negated">Ítems marcados como "No / N9 / Nunca / [x]"</label>
+          <select id="keep-include-negated">
+            <option value="skip">Omitir (solo importar lo que hay que comprar)</option>
+            <option value="checked">Importar como ya comprados / tachados</option>
+            <option value="pending">Importar todos como pendientes</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="field" id="keep-list-title-wrap">
+          <label for="keep-list-title">Nombre de la lista</label>
+          <input type="text" id="keep-list-title" placeholder="Se detectará automáticamente si viene en la nota">
+        </div>
+        <div class="field" id="keep-existing-list-wrap" hidden>
+          <label for="keep-existing-list-select">Lista existente</label>
+          <select id="keep-existing-list-select"></select>
+        </div>
+        <div class="field">
+          <label for="keep-file-input">O cargar archivo (.txt / .json / .pdf)</label>
+          <input type="file" id="keep-file-input" accept=".txt,.json,.pdf,text/plain,application/json,application/pdf">
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="keep-raw-text">Contenido de Google Keep *</label>
+        <textarea id="keep-raw-text" rows="6" placeholder="Ejemplo:
+Tadicor
+Limpieza
+Papel de cocina 3
+Levadura. No
+Feria
+Huevos. 3 maple"></textarea>
+      </div>
+
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem;">
+        <button type="button" id="btn-preview-keep-import" class="btn btn-primary" data-action="preview-keep-import">
+          <i class="fa-solid fa-wand-magic-sparkles"></i> Analizar y Previsualizar
+        </button>
+        <div id="keep-preview-stats" style="display:flex; flex-wrap:wrap; gap:0.35rem;"></div>
+      </div>
+
+      <div id="keep-preview-section" hidden style="margin-top:1rem; border-top:1px solid var(--border); padding-top:0.85rem;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.6rem;">
+          <div style="display:flex; gap:0.35rem; flex-wrap:wrap;">
+            <button type="button" class="btn btn-sm btn-primary" data-action="filter-keep-preview" data-filter="all">Todos</button>
+            <button type="button" class="btn btn-sm" data-action="filter-keep-preview" data-filter="included">Solo a importar</button>
+            <button type="button" class="btn btn-sm" data-action="filter-keep-preview" data-filter="skipped">Omitidos (No/Nunca)</button>
+          </div>
+          <div style="display:flex; gap:0.75rem; flex-wrap:wrap; font-size:0.85rem;">
+            <label id="keep-merge-sections-wrap" style="display:flex; align-items:center; gap:0.35rem; cursor:pointer;" hidden>
+              <input type="checkbox" id="keep-merge-sections" checked> Unificar secciones repetidas
+            </label>
+            <label style="display:flex; align-items:center; gap:0.35rem; cursor:pointer;">
+              <input type="checkbox" id="keep-save-products"> Guardar nuevos en Productos (privados)
+            </label>
+          </div>
+        </div>
+
+        <div id="keep-preview-body" class="keep-preview-scroll"></div>
+      </div>
+
+      <div style="display:flex; justify-content:flex-end; gap:0.5rem; margin-top:1rem;">
+        <button type="button" class="btn" data-action="close-import-keep">Cancelar</button>
+        <button type="button" id="btn-commit-keep-import" class="btn btn-primary" data-action="commit-keep-import" disabled>
+          <i class="fa-solid fa-check"></i> Confirmar e Importar
+        </button>
+      </div>
     </dialog>
 
     <!-- Diálogo nativo: Crear / Editar Producto -->
@@ -675,6 +907,81 @@ async function renderListsTab(container, ctx) {
       scanStatusEl.textContent = 'Foto cargada. Si tiene código de barras, puedes ingresarlo o pulsar "Analizar IA/OCR".';
     }
   });
+
+  document.getElementById('keep-target-mode')?.addEventListener('change', () => {
+    syncKeepTargetControls();
+  });
+
+  document.getElementById('keep-include-negated')?.addEventListener('change', () => {
+    if (document.getElementById('keep-raw-text')?.value.trim()) {
+      runKeepPreview(ctx);
+    }
+  });
+
+  document.getElementById('keep-list-title')?.addEventListener('input', e => {
+    e.target.dataset.userEdited = '1';
+  });
+
+  document.getElementById('keep-file-input')?.addEventListener('change', async e => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+    const textarea = document.getElementById('keep-raw-text');
+
+    if (isPdf) {
+      const btn = document.getElementById('btn-preview-keep-import');
+      if (btn) btn.disabled = true;
+      try {
+        const pdfDataUrl = await fileToDataUrl(file);
+        const includeNegatedAs = document.getElementById('keep-include-negated')?.value || 'skip';
+        const res = await api('/api/lists/import-keep/preview', {
+          method: 'POST',
+          body: { pdfDataUrl, fileName: file.name, includeNegatedAs }
+        });
+        if (textarea && res.extractedText) textarea.value = res.extractedText;
+        keepImportPreview = res.preview;
+        keepPreviewFilter = 'all';
+        const titleInput = document.getElementById('keep-list-title');
+        if (titleInput) delete titleInput.dataset.userEdited;
+        renderKeepPreviewBody();
+        syncKeepTargetControls();
+        ctx.showStatus(`PDF analizado (${res.pdfPages || 1} página(s)). Revisa la vista previa antes de importar.`);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+      return;
+    }
+
+    const text = await file.text();
+    if (textarea) textarea.value = text;
+    await runKeepPreview(ctx);
+  });
+
+  document.getElementById('keep-preview-body')?.addEventListener('input', e => {
+    const target = e.target;
+    const idx = Number(target?.dataset?.keepIdx);
+    const field = target?.dataset?.keepField;
+    if (!keepImportPreview || !Number.isInteger(idx) || !field || field === 'included') return;
+    const item = keepImportPreview.items?.[idx];
+    if (!item) return;
+    if (field === 'price') item.price = Number(target.value || 0);
+    else if (field === 'category') {
+      item.category = target.value;
+      item.section = target.value || 'General';
+    } else {
+      item[field] = target.value;
+    }
+  });
+
+  document.getElementById('keep-preview-body')?.addEventListener('change', e => {
+    const target = e.target;
+    if (target?.dataset?.keepField !== 'included') return;
+    const idx = Number(target.dataset.keepIdx);
+    const item = keepImportPreview?.items?.[idx];
+    if (!item) return;
+    item.included = Boolean(target.checked);
+    renderKeepPreviewBody();
+  });
 }
 
 export default {
@@ -683,6 +990,61 @@ export default {
   actions: {
     'switch-lists-tab': (_ctx, el) => {
       setSubTab(el.dataset.tabMode);
+    },
+    'open-import-keep': () => {
+      syncKeepTargetControls();
+      const dialog = document.getElementById('dialog-import-keep');
+      if (dialog) dialog.showModal();
+    },
+    'close-import-keep': () => {
+      const dialog = document.getElementById('dialog-import-keep');
+      if (dialog?.open) dialog.close();
+    },
+    'preview-keep-import': async ctx => {
+      await runKeepPreview(ctx);
+    },
+    'filter-keep-preview': (_ctx, el) => {
+      keepPreviewFilter = el.dataset.filter || 'all';
+      renderKeepPreviewBody();
+    },
+    'commit-keep-import': async ctx => {
+      if (!keepImportPreview) {
+        ctx.showStatus('Analiza primero la lista antes de importar.', true);
+        return;
+      }
+      const btn = document.getElementById('btn-commit-keep-import');
+      if (btn) btn.disabled = true;
+      try {
+        const targetMode = document.getElementById('keep-target-mode')?.value || 'single';
+        const targetListId = Number(document.getElementById('keep-existing-list-select')?.value || 0);
+        const listTitle = document.getElementById('keep-list-title')?.value?.trim() || keepImportPreview.suggestedTitle || 'Lista Google Keep';
+        const mergeRepeatedSections = Boolean(document.getElementById('keep-merge-sections')?.checked);
+        const alsoSaveProducts = Boolean(document.getElementById('keep-save-products')?.checked);
+
+        const res = await api('/api/lists/import-keep/commit', {
+          method: 'POST',
+          body: {
+            targetMode,
+            targetListId,
+            listTitle,
+            mergeRepeatedSections,
+            alsoSaveProducts,
+            items: keepImportPreview.items
+          }
+        });
+
+        const dialog = document.getElementById('dialog-import-keep');
+        if (dialog?.open) dialog.close();
+        keepImportPreview = null;
+        await ctx.refresh();
+        ctx.showStatus(
+          `Importados ${res.importedCount} ítems en ${res.lists?.length || 1} lista(s)${
+            res.createdProductsCount ? ` y ${res.createdProductsCount} productos nuevos` : ''
+          }.`
+        );
+      } finally {
+        if (btn) btn.disabled = false;
+      }
     },
     'open-new-product': () => {
       fillProductModal(null);
@@ -864,6 +1226,8 @@ export default {
       document.getElementById('edit-item-name').value = item.name || '';
       document.getElementById('edit-item-price').value = item.price !== undefined ? item.price : 0;
       document.getElementById('edit-item-qty').value = item.quantity || '1';
+      const catEl = document.getElementById('edit-item-category');
+      if (catEl) catEl.value = item.category || '';
       dialog.showModal();
     },
     'delete-list-item': async (ctx, el) => {
@@ -955,7 +1319,8 @@ export default {
         body: {
           name: data.name,
           price: Number(data.price || 0),
-          quantity: data.quantity
+          quantity: data.quantity,
+          category: data.category || ''
         }
       });
       if (dialog && typeof dialog.close === 'function') {

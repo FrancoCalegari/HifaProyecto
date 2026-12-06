@@ -153,6 +153,7 @@ function initDb(customDataDir) {
       price REAL DEFAULT 0,
       quantity TEXT DEFAULT '1',
       checked INTEGER DEFAULT 0,
+      category TEXT DEFAULT '',
       created_by INTEGER NOT NULL
     );
 
@@ -356,6 +357,7 @@ function initDb(customDataDir) {
   try { db.exec('ALTER TABLE users ADD COLUMN profile_completed INTEGER DEFAULT 0'); } catch (_) {}
   try { db.exec("ALTER TABLE users ADD COLUMN role TEXT DEFAULT 'user'"); } catch (_) {}
   try { db.exec('ALTER TABLE list_items ADD COLUMN product_id INTEGER DEFAULT NULL'); } catch (_) {}
+  try { db.exec("ALTER TABLE list_items ADD COLUMN category TEXT DEFAULT ''"); } catch (_) {}
   const planMigrations = [
     "ALTER TABLE weekly_plans ADD COLUMN description TEXT DEFAULT ''",
     "ALTER TABLE weekly_plans ADD COLUMN location TEXT DEFAULT ''",

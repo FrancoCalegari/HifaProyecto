@@ -923,6 +923,167 @@ async function runTests() {
       else delete process.env.CLOUD_SYNC;
     }
 
+    // 21. Importador de Google Keep (parser Tadicor, Takeout JSON, preview y commit en single/per_section/existing)
+    const { parseKeepList } = require('./lib/keep-importer');
+    const keepSample = `Tadicor
+Limpieza
+Papel de cocina 3
+Insecticida mosca. 3
+Papel higiénico 1 de 24/ 2 de 12
+Levadura. No
+Corazón. N9
+Queso magro. Nunca
+Arroz 4 de kilo o 8 medio kilo
+9 galletas de agua de 3 o 6 de 5.
+Feria
+Aceite 4.5
+Huevos. 3 maple
+Papa. 6k
+Zanahoria. Mediok
+Extra
+Pava. No
+Limpieza
+Brilla piso. No
+Química
+Cloro
+Jabón de manos`;
+
+    const unitParsed = parseKeepList(keepSample);
+    assert.equal(unitParsed.suggestedTitle, 'Tadicor');
+    assert.deepEqual(unitParsed.sections, ['Limpieza', 'Feria', 'Extra', 'Química']);
+    assert.equal(unitParsed.stats.skippedNoCount, 5);
+    assert.equal(unitParsed.stats.toBuyCount, 11);
+
+    const papelHig = unitParsed.items.find(i => i.name.includes('Papel higiénico'));
+    assert.equal(papelHig.quantity, '1 de 24/ 2 de 12');
+    const aceiteItem = unitParsed.items.find(i => i.name === 'Aceite');
+    assert.equal(aceiteItem.quantity, '4.5');
+    const galletasItem = unitParsed.items.find(i => i.name.includes('Galletas de agua'));
+    assert.equal(galletasItem.quantity, '9');
+    const zanahoriaItem = unitParsed.items.find(i => i.name === 'Zanahoria');
+    assert.equal(zanahoriaItem.quantity, 'Mediok');
+    const cloroItem = unitParsed.items.find(i => i.name === 'Cloro');
+    assert.equal(cloroItem.category, 'Química');
+    assert.equal(cloroItem.status, 'buy');
+
+    // Takeout JSON soportado
+    const jsonKeep = parseKeepList(JSON.stringify({
+      title: 'Takeout Test',
+      listContent: [
+        { text: 'Yerba. 2', isChecked: false },
+        { text: 'Azúcar. No', isChecked: false },
+        { text: 'Sal fina 1', isChecked: true }
+      ]
+    }));
+    assert.equal(jsonKeep.format, 'keep-json');
+    assert.equal(jsonKeep.suggestedTitle, 'Takeout Test');
+    assert.equal(jsonKeep.items[0].status, 'buy');
+    assert.equal(jsonKeep.items[1].status, 'skip_no');
+    assert.equal(jsonKeep.items[2].status, 'checked');
+
+    // Crear producto previo para probar match automático de precio en preview
+    await req('/api/products', 'POST', {
+      name: 'Papel de cocina',
+      price: 2900,
+      quantity: '3 rollos',
+      visibility: 'private'
+    }, u1.token);
+
+    const previewRes = await req('/api/lists/import-keep/preview', 'POST', { rawText: keepSample }, u1.token);
+    assert.equal(previewRes.ok, true);
+    const matchedPapel = previewRes.preview.items.find(i => i.name === 'Papel de cocina');
+    assert.equal(matchedPapel.price, 2900);
+    assert.ok(matchedPapel.product_id);
+
+    // Commit en modo single conservando category y guardando nuevos en Productos
+    const commitSingle = await req('/api/lists/import-keep/commit', 'POST', {
+      targetMode: 'single',
+      listTitle: 'Tadicor Demo Test',
+      alsoSaveProducts: true,
+      items: previewRes.preview.items
+    }, u1.token);
+    assert.equal(commitSingle.ok, true);
+    assert.equal(commitSingle.importedCount, 11);
+    assert.ok(commitSingle.createdProductsCount >= 10);
+    assert.equal(commitSingle.lists[0].name, 'Tadicor Demo Test');
+    assert.ok(commitSingle.lists[0].items.some(i => i.category === 'Limpieza'));
+
+    // Commit en modo per_section unificando secciones repetidas (Limpieza solo crea 1 lista aunque aparezca 2 veces)
+    const previewCheckedMode = await req('/api/lists/import-keep/preview', 'POST', {
+      rawText: keepSample,
+      includeNegatedAs: 'checked'
+    }, u1.token);
+    const commitPerSec = await req('/api/lists/import-keep/commit', 'POST', {
+      targetMode: 'per_section',
+      listTitle: 'Keep',
+      mergeRepeatedSections: true,
+      items: previewCheckedMode.preview.items
+    }, u1.token);
+    assert.equal(commitPerSec.ok, true);
+    assert.equal(commitPerSec.createdListIds.length, 4); // Limpieza (unificada), Feria, Extra, Química
+    assert.ok(commitPerSec.lists.some(l => l.name === 'Keep — Limpieza' && l.items.some(i => i.checked === 1)));
+
+    // Guardia multi-pareja: pareja 2 no puede importar hacia lista de pareja 1
+    const crossListRes = await fetch(`${baseUrl}/api/lists/import-keep/commit`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${demoLogin1.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        targetMode: 'existing',
+        targetListId: commitSingle.createdListIds[0],
+        items: [{ name: 'Intento ajeno', included: true }]
+      })
+    });
+    assert.equal(crossListRes.status, 404);
+
+    // 22. Importación desde archivo PDF (FlateDecode + ToUnicode + texto tachado)
+    const zlib = require('node:zlib');
+    const { extractTextFromPdf } = require('./lib/pdf-text');
+    const pdfStreamRaw = [
+      'BT /F1 12 Tf 1 0 0 1 72 740 Tm (Tadicor PDF) Tj ET',
+      'BT /F1 12 Tf 1 0 0 1 72 720 Tm (Limpieza) Tj ET',
+      'BT /F1 12 Tf 1 0 0 1 72 700 Tm (Detergente 2) Tj ET',
+      'BT /F1 12 Tf 1 0 0 1 72 680 Tm (Levadura. No) Tj ET',
+      'BT /F1 12 Tf 1 0 0 1 72 660 Tm (Cloro) Tj ET',
+      '72 664 m 140 664 l S'
+    ].join('\n');
+    const compressedPdfStream = zlib.deflateSync(Buffer.from(pdfStreamRaw, 'latin1'));
+    const syntheticPdf = Buffer.concat([
+      Buffer.from(
+        '%PDF-1.4\n' +
+          '1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n' +
+          '2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n' +
+          '3 0 obj << /Type /Page /Parent 2 0 R /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >> endobj\n' +
+          '4 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj\n' +
+          `5 0 obj << /Length ${compressedPdfStream.length} /Filter /FlateDecode >> stream\n`,
+        'latin1'
+      ),
+      compressedPdfStream,
+      Buffer.from('\nendstream endobj\n%%EOF', 'latin1')
+    ]);
+
+    const pdfExtracted = extractTextFromPdf(syntheticPdf);
+    assert.equal(pdfExtracted.pageCount, 1);
+    assert.ok(pdfExtracted.text.includes('Detergente 2'));
+    assert.ok(pdfExtracted.text.includes('[x] Cloro'));
+
+    const pdfPreviewRes = await req('/api/lists/import-keep/preview', 'POST', {
+      pdfDataUrl: `data:application/pdf;base64,${syntheticPdf.toString('base64')}`,
+      fileName: 'Tadicor.pdf'
+    }, u1.token);
+    assert.equal(pdfPreviewRes.ok, true);
+    assert.equal(pdfPreviewRes.pdfPages, 1);
+    assert.equal(pdfPreviewRes.preview.suggestedTitle, 'Tadicor PDF');
+    assert.equal(pdfPreviewRes.preview.stats.toBuyCount, 1);
+    assert.equal(pdfPreviewRes.preview.stats.skippedNoCount, 1);
+    assert.equal(pdfPreviewRes.preview.stats.checkedCount, 1);
+
+    const invalidPdfRes = await fetch(`${baseUrl}/api/lists/import-keep/preview`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${u1.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pdfBase64: Buffer.from('NOT_A_PDF').toString('base64') })
+    });
+    assert.equal(invalidPdfRes.status, 400);
+
     console.log('✓ Todos los tests de Fase 1, Fase 2, Herramientas, Vercel Serverless, Backups y SpiderWebAPI pasaron correctamente.');
   } finally {
     server.close();

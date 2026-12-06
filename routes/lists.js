@@ -1,3 +1,6 @@
+const { parseKeepList, normalizeText } = require('../lib/keep-importer');
+const { extractTextFromPdf } = require('../lib/pdf-text');
+
 function computeListTotals(db, listId, coupleId) {
   const items = db
     .prepare('SELECT price, checked FROM list_items WHERE list_id = ? AND couple_id = ?')
@@ -50,10 +53,11 @@ module.exports = async function handle(c) {
     const price = Number.isFinite(parsedPrice) && parsedPrice >= 0 ? parsedPrice : 0;
     const quantity = String(body.quantity ?? '1').trim() || '1';
     const productId = body.product_id ? Number(body.product_id) : null;
+    const category = String(body.category || '').trim();
 
     const info = db
-      .prepare('INSERT INTO list_items (list_id, couple_id, name, price, quantity, created_by, product_id) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .run(listId, coupleId, name, price, quantity, user.id, productId);
+      .prepare('INSERT INTO list_items (list_id, couple_id, name, price, quantity, created_by, product_id, category) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(listId, coupleId, name, price, quantity, user.id, productId, category);
 
     const item = db.prepare('SELECT * FROM list_items WHERE id = ?').get(Number(info.lastInsertRowid));
     const listTotals = computeListTotals(db, listId, coupleId);
@@ -88,12 +92,14 @@ module.exports = async function handle(c) {
     }
     const quantity = body.quantity !== undefined ? String(body.quantity ?? '1').trim() || '1' : existing.quantity;
     const checked = body.checked !== undefined ? (body.checked ? 1 : 0) : existing.checked;
+    const category = body.category !== undefined ? String(body.category || '').trim() : (existing.category || '');
 
-    db.prepare('UPDATE list_items SET name = ?, price = ?, quantity = ?, checked = ? WHERE id = ? AND couple_id = ?').run(
+    db.prepare('UPDATE list_items SET name = ?, price = ?, quantity = ?, checked = ?, category = ? WHERE id = ? AND couple_id = ?').run(
       name,
       price,
       quantity,
       checked,
+      category,
       id,
       coupleId
     );
@@ -112,6 +118,185 @@ module.exports = async function handle(c) {
     const listTotals = computeListTotals(db, existing.list_id, coupleId);
 
     return send(200, { ok: true, id, listId: existing.list_id, listTotals });
+  }
+
+  // Previsualizar importación de lista creada en Google Keep (texto, Takeout JSON o PDF)
+  if (apiPath === '/api/lists/import-keep/preview' && req.method === 'POST') {
+    const body = await c.body();
+    let rawText = String(body?.rawText || '');
+    let pdfPages = 0;
+
+    if (body?.pdfDataUrl || body?.pdfBase64) {
+      try {
+        const pdfRes = extractTextFromPdf(body.pdfDataUrl || body.pdfBase64);
+        pdfPages = pdfRes.pageCount;
+        rawText = pdfRes.text;
+        if (!rawText.trim()) {
+          return send(400, {
+            error:
+              'El PDF no contiene texto seleccionable (puede estar escaneado como imagen). Copia el texto o expórtalo como texto/JSON.'
+          });
+        }
+      } catch (err) {
+        return send(400, { error: err.message || 'No se pudo leer el archivo PDF.' });
+      }
+    }
+
+    if (!rawText.trim()) {
+      return send(400, { error: 'Pega el texto o sube un archivo (.txt, .json o .pdf) de Google Keep para analizar.' });
+    }
+
+    const fallbackTitleFromFile = body?.fileName ? String(body.fileName).replace(/\.(pdf|txt|json)$/i, '').trim() : '';
+
+    const products = db
+      .prepare(
+        "SELECT id, name, price, quantity, category FROM products WHERE couple_id = ? OR visibility = 'public' ORDER BY CASE WHEN couple_id = ? THEN 0 ELSE 1 END, id DESC"
+      )
+      .all(coupleId, coupleId);
+
+    const preview = parseKeepList(rawText, {
+      defaultTitle: body?.defaultTitle || fallbackTitleFromFile,
+      includeNegatedAs: body?.includeNegatedAs || 'skip',
+      products
+    });
+
+    return send(200, { ok: true, preview, extractedText: rawText, pdfPages });
+  }
+
+  // Confirmar importación de lista de Google Keep
+  if (apiPath === '/api/lists/import-keep/commit' && req.method === 'POST') {
+    const body = await c.body();
+    const targetMode = ['single', 'per_section', 'existing'].includes(body?.targetMode)
+      ? body.targetMode
+      : 'single';
+    const mergeRepeatedSections = body?.mergeRepeatedSections !== false;
+    const alsoSaveProducts = Boolean(body?.alsoSaveProducts);
+    const listTitle = String(body?.listTitle || 'Lista Google Keep').trim() || 'Lista Google Keep';
+    const rawItems = Array.isArray(body?.items) ? body.items : [];
+    const selectedItems = rawItems.filter(i => i && i.included !== false && String(i.name || '').trim());
+
+    if (selectedItems.length === 0) {
+      return send(400, { error: 'Selecciona al menos un ítem válido para importar.' });
+    }
+
+    let existingTargetList = null;
+    if (targetMode === 'existing') {
+      const targetListId = Number(body?.targetListId);
+      existingTargetList = db.prepare('SELECT * FROM lists WHERE id = ? AND couple_id = ?').get(targetListId, coupleId);
+      if (!existingTargetList) {
+        return send(404, { error: 'La lista destino seleccionada no existe.' });
+      }
+    }
+
+    const insList = db.prepare('INSERT INTO lists (couple_id, name) VALUES (?, ?)');
+    const insItem = db.prepare(
+      'INSERT INTO list_items (list_id, couple_id, name, price, quantity, checked, created_by, product_id, category) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    );
+    const insProd = db.prepare(`
+      INSERT INTO products (
+        couple_id, created_by, name, description, price, quantity, is_pack,
+        category, barcode, image_url, extra_images_json, visibility, ocr_raw_text
+      ) VALUES (?, ?, ?, '', ?, ?, 0, ?, '', '', '[]', 'private', '')
+    `);
+
+    const createdListIds = [];
+    const affectedListIds = new Set();
+    let importedCount = 0;
+    let createdProductsCount = 0;
+
+    db.exec('BEGIN');
+    try {
+      let singleListId = null;
+      const sectionListMap = new Map();
+      const createdProductsByName = new Map();
+
+      if (targetMode === 'single') {
+        singleListId = Number(insList.run(coupleId, listTitle).lastInsertRowid);
+        createdListIds.push(singleListId);
+        affectedListIds.add(singleListId);
+      } else if (targetMode === 'existing') {
+        affectedListIds.add(existingTargetList.id);
+      }
+
+      if (alsoSaveProducts) {
+        const existingProds = db.prepare('SELECT id, name FROM products WHERE couple_id = ?').all(coupleId);
+        for (const p of existingProds) {
+          createdProductsByName.set(normalizeText(p.name), p.id);
+        }
+      }
+
+      for (let idx = 0; idx < selectedItems.length; idx++) {
+        const item = selectedItems[idx];
+        const name = String(item.name || '').trim();
+        const quantity = String(item.quantity ?? '1').trim() || '1';
+        const parsedPrice = Number(item.price);
+        const price = Number.isFinite(parsedPrice) && parsedPrice >= 0 ? parsedPrice : 0;
+        const checked = item.checked ? 1 : 0;
+        const sectionLabel = String(item.category || item.section || '').trim();
+        const itemCategory = sectionLabel === 'General' ? '' : sectionLabel;
+
+        let targetListId = singleListId;
+        if (targetMode === 'existing') {
+          targetListId = existingTargetList.id;
+        } else if (targetMode === 'per_section') {
+          const effectiveSection = sectionLabel || 'General';
+          const mapKey = mergeRepeatedSections ? normalizeText(effectiveSection) : `${normalizeText(effectiveSection)}:${idx}`;
+          if (!sectionListMap.has(mapKey)) {
+            const newName =
+              listTitle && listTitle !== 'Lista Google Keep' && normalizeText(listTitle) !== normalizeText(effectiveSection)
+                ? `${listTitle} — ${effectiveSection}`
+                : effectiveSection;
+            const newListId = Number(insList.run(coupleId, newName).lastInsertRowid);
+            sectionListMap.set(mapKey, newListId);
+            createdListIds.push(newListId);
+            affectedListIds.add(newListId);
+          }
+          targetListId = sectionListMap.get(mapKey);
+        }
+
+        let productId = item.product_id ? Number(item.product_id) : null;
+        if (alsoSaveProducts && !productId) {
+          const normName = normalizeText(name);
+          if (createdProductsByName.has(normName)) {
+            productId = createdProductsByName.get(normName);
+          } else {
+            productId = Number(
+              insProd.run(coupleId, user.id, name, price, quantity, itemCategory || 'General').lastInsertRowid
+            );
+            createdProductsByName.set(normName, productId);
+            createdProductsCount++;
+          }
+        }
+
+        insItem.run(targetListId, coupleId, name, price, quantity, checked, user.id, productId, itemCategory);
+        importedCount++;
+      }
+
+      db.exec('COMMIT');
+    } catch (err) {
+      try { db.exec('ROLLBACK'); } catch (_) {}
+      throw err;
+    }
+
+    const affectedLists = [];
+    for (const lid of affectedListIds) {
+      const l = db.prepare('SELECT * FROM lists WHERE id = ? AND couple_id = ?').get(lid, coupleId);
+      if (!l) continue;
+      l.items = db.prepare('SELECT * FROM list_items WHERE list_id = ? AND couple_id = ? ORDER BY checked ASC, id ASC').all(lid, coupleId);
+      const totals = computeListTotals(db, lid, coupleId);
+      l.totalPrice = totals.totalPrice;
+      l.checkedPrice = totals.checkedPrice;
+      affectedLists.push(l);
+    }
+
+    return send(201, {
+      ok: true,
+      targetMode,
+      importedCount,
+      createdProductsCount,
+      createdListIds,
+      lists: affectedLists
+    });
   }
 
   return false;
