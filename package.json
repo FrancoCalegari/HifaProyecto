@@ -6,7 +6,8 @@
   "scripts": {
     "start": "node server.js",
     "test": "node test.js",
-    "test:endpoints": "node test-endpoints.js"
+    "test:endpoints": "node test-endpoints.js",
+    "seed:demo": "node scripts/seed-demo.js"
   },
   "engines": {
     "node": ">=22.5.0"

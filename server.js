@@ -6,6 +6,15 @@ const { sendJson, readBody } = require('./lib/http');
 const { getAuthUser } = require('./lib/auth');
 const { MIME_TYPES } = require('./lib/helpers');
 const { createCoupleHelpers } = require('./lib/couple');
+const { canSyncToCloud } = require('./lib/cloud-sync');
+
+const READ_ONLY_MUTATION_ROUTES = new Set([
+  '/api/admin/spiderweb/test',
+  '/api/admin/ai/models',
+  '/api/admin/ai/test',
+  '/api/admin/cloud-sync',
+  '/api/spiderweb/test'
+]);
 
 // Rutas públicas (sin autenticación), en orden.
 const publicRoutes = [require('./routes/setup'), require('./routes/auth')];
@@ -23,6 +32,7 @@ const coupleRoutes = [
   require('./routes/economy'),
   require('./routes/tasks'),
   require('./routes/lists'),
+  require('./routes/products'),
   require('./routes/calendar'),
   require('./routes/tools'),
   require('./routes/cycle'),
@@ -84,15 +94,8 @@ function createApp(customDataDir) {
       const urlObj = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
       const pathname = urlObj.searchParams.get('__route') || urlObj.pathname;
 
-      // Detectar operaciones de mutación para sincronizar con la nube si aplica
+      // Detectar operaciones de mutación para persistirlas en SpiderWebAPI antes de responder en producción
       const isMutation = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method);
-      if (isMutation && ctx.scheduleDbSync) {
-        res.on('finish', () => {
-          if (!ctx._closed && res.statusCode >= 200 && res.statusCode < 400) {
-            ctx.scheduleDbSync(process.env.VERCEL ? 300 : 2500);
-          }
-        });
-      }
 
       // Serve uploaded files
       if (pathname.startsWith('/uploads/') && req.method === 'GET') {
@@ -113,7 +116,8 @@ function createApp(customDataDir) {
         : pathname;
 
       if (apiPath.startsWith('/api/')) {
-        return await handleApi({
+        let pendingResponse = null;
+        const handled = await handleApi({
           req,
           res,
           apiPath,
@@ -124,11 +128,43 @@ function createApp(customDataDir) {
           partner: null,
           coupleId: null,
           body: () => readBody(req),
-          send: (status, data, headers) => (sendJson(res, status, data, headers), true),
+          send: (status, data, headers) => {
+            pendingResponse = { status, data, headers };
+            return true;
+          },
           notifyPartner,
           getPartner,
           ensureMonthlyRecoveryReset
         });
+
+        if (pendingResponse) {
+          const shouldSyncBeforeReply =
+            isMutation &&
+            pendingResponse.status >= 200 &&
+            pendingResponse.status < 400 &&
+            !READ_ONLY_MUTATION_ROUTES.has(apiPath) &&
+            process.env.NODE_ENV !== 'test' &&
+            canSyncToCloud() &&
+            !ctx._closed &&
+            typeof ctx.syncDbToCloud === 'function';
+
+          if (shouldSyncBeforeReply) {
+            try {
+              const syncRes = await ctx.syncDbToCloud();
+              if (syncRes && syncRes.ok === false && syncRes.reason !== 'cloud_sync_disabled') {
+                console.error('[Hifa Cloud Sync] Error persistiendo mutación en nube:', syncRes.error || syncRes.reason);
+              }
+            } catch (syncErr) {
+              console.error('[Hifa Cloud Sync] Excepción persistiendo mutación en nube:', syncErr.message);
+            }
+          }
+
+          if (!res.writableEnded) {
+            sendJson(res, pendingResponse.status, pendingResponse.data, pendingResponse.headers);
+          }
+          return true;
+        }
+        return handled;
       }
 
       // Serve Static Frontend from ./public

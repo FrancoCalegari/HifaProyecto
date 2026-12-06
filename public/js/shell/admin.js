@@ -415,6 +415,21 @@ function renderAdminDashboard(container, data) {
         </div>
       </section>
 
+      <!-- Cuentas Demo para Demostración -->
+      <section class="card" style="border-left: 4px solid #f59e0b;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:1rem;">
+          <div>
+            <h2 style="margin:0;"><i class="fa-solid fa-wand-magic-sparkles" style="color:#f59e0b;"></i> Cuentas Demo (Pareja 1 y Pareja 2)</h2>
+            <p class="text-muted" style="margin:0.25rem 0 0 0;">
+              Prepara o restaura las cuentas <code>ab@test.com</code> y <code>bc@test.com</code> (clave <code>137546321</code>) con datos completos de demostración en todos los módulos.
+            </p>
+          </div>
+          <button type="button" class="btn btn-sm btn-primary" id="btn-admin-seed-demo">
+            <i class="fa-solid fa-database"></i> Preparar / Restaurar Demo
+          </button>
+        </div>
+      </section>
+
       <!-- Respaldos Locales (Backups de Seguridad) -->
       <section class="card">
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.75rem;">
@@ -858,6 +873,20 @@ function renderAdminDashboard(container, data) {
       showStatus('Guía ANDROID_INTEGRATION_GUIDE.md descargada.');
     } catch (err) {
       showStatus(err.message, true);
+    }
+  });
+
+  document.getElementById('btn-admin-seed-demo')?.addEventListener('click', async () => {
+    const btn = document.getElementById('btn-admin-seed-demo');
+    if (btn) btn.disabled = true;
+    try {
+      const res = await api('/api/admin/seed-demo', { method: 'POST', body: {} });
+      showStatus(`Cuentas demo listas: ${res.demo?.users?.map(u => u.email).join(' y ')}`);
+      await renderAdminView();
+    } catch (err) {
+      showStatus(err.message, true);
+    } finally {
+      if (btn) btn.disabled = false;
     }
   });
 }

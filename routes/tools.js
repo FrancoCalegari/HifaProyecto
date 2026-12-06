@@ -15,12 +15,6 @@ function hydrateRoulette(row) {
   return row;
 }
 
-async function syncVercelMutation(ctx) {
-  if (process.env.VERCEL === '1' && typeof ctx.syncDbToCloud === 'function') {
-    await ctx.syncDbToCloud().catch(() => {});
-  }
-}
-
 function normalizePlanMedia(raw) {
   const list = Array.isArray(raw) ? raw : safeJson(raw, []);
   if (!Array.isArray(list)) return [];
@@ -110,7 +104,6 @@ module.exports = async function handle(c) {
     const created = hydrateRoulette(
       db.prepare('SELECT * FROM roulettes WHERE id = ?').get(Number(info.lastInsertRowid))
     );
-    await syncVercelMutation(ctx);
     return send(201, { id: created.id, roulette: created });
   }
 
@@ -132,7 +125,6 @@ module.exports = async function handle(c) {
       coupleId
     );
     const updated = hydrateRoulette(db.prepare('SELECT * FROM roulettes WHERE id = ?').get(id));
-    await syncVercelMutation(ctx);
     return send(200, { ok: true, roulette: updated });
   }
 
@@ -140,7 +132,6 @@ module.exports = async function handle(c) {
     const id = Number(roulMatch[1]);
     const info = db.prepare('DELETE FROM roulettes WHERE id = ? AND couple_id = ?').run(id, coupleId);
     if (!info.changes) return send(404, { error: 'Ruleta no encontrada.' });
-    await syncVercelMutation(ctx);
     return send(200, { ok: true });
   }
 

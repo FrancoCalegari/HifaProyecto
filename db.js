@@ -5,11 +5,11 @@ const crypto = require('node:crypto');
 const { restoreDbFromCloud, syncDbToCloud, scheduleDbSync, getLastSyncTime } = require('./lib/cloud-sync');
 const ai = require('./lib/ai');
 
-// Load .env or .env.production if present
-const envFiles = [
-  path.join(__dirname, '.env.production'),
-  path.join(__dirname, '.env')
-];
+// Cargar variables locales (.env); solo cargar .env.production en Vercel o producción explícita
+const envFiles =
+  process.env.VERCEL === '1' || process.env.NODE_ENV === 'production'
+    ? [path.join(__dirname, '.env.production'), path.join(__dirname, '.env')]
+    : [path.join(__dirname, '.env')];
 for (const envPath of envFiles) {
   if (fs.existsSync(envPath)) {
     for (const line of fs.readFileSync(envPath, 'utf8').split(/\r?\n/)) {
@@ -328,12 +328,34 @@ function initDb(customDataDir) {
       created_at TEXT DEFAULT (datetime('now'))
     );
 
+    CREATE TABLE IF NOT EXISTS products (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      couple_id INTEGER NOT NULL,
+      created_by INTEGER NOT NULL,
+      name TEXT NOT NULL,
+      description TEXT DEFAULT '',
+      price REAL DEFAULT 0,
+      quantity TEXT DEFAULT '1',
+      is_pack INTEGER DEFAULT 0,
+      category TEXT DEFAULT 'General',
+      barcode TEXT DEFAULT '',
+      image_url TEXT DEFAULT '',
+      extra_images_json TEXT DEFAULT '[]',
+      visibility TEXT DEFAULT 'private',
+      ocr_raw_text TEXT DEFAULT '',
+      created_at TEXT DEFAULT (datetime('now')),
+      updated_at TEXT DEFAULT (datetime('now'))
+    );
+
     CREATE INDEX IF NOT EXISTS idx_menstrual_logs_couple_date ON menstrual_logs(couple_id, date);
+    CREATE INDEX IF NOT EXISTS idx_products_barcode ON products(barcode);
+    CREATE INDEX IF NOT EXISTS idx_products_couple ON products(couple_id);
   `);
 
   // Migración para bases ya existentes
   try { db.exec('ALTER TABLE users ADD COLUMN profile_completed INTEGER DEFAULT 0'); } catch (_) {}
   try { db.exec("ALTER TABLE users ADD COLUMN role TEXT DEFAULT 'user'"); } catch (_) {}
+  try { db.exec('ALTER TABLE list_items ADD COLUMN product_id INTEGER DEFAULT NULL'); } catch (_) {}
   const planMigrations = [
     "ALTER TABLE weekly_plans ADD COLUMN description TEXT DEFAULT ''",
     "ALTER TABLE weekly_plans ADD COLUMN location TEXT DEFAULT ''",
@@ -481,7 +503,8 @@ function initDb(customDataDir) {
     let remoteFileId = '';
     let remoteUrl = '';
 
-    if (cfg.storage_mode === 'spiderweb' && cfg.spiderapikey && cfg.spidercloudstrogaeid) {
+    const allowCloudStorage = process.env.VERCEL === '1' || process.env.ALLOW_CLOUD_SYNC_LOCAL === '1';
+    if (allowCloudStorage && cfg.storage_mode === 'spiderweb' && cfg.spiderapikey && cfg.spidercloudstrogaeid) {
       try {
         const apiUrl = cfg.spiderweb_api_url || 'https://spiderwebargapi.com.ar/api/v1';
         const form = new FormData();
@@ -531,6 +554,10 @@ function initDb(customDataDir) {
     return ai.testAiConfig(getConfig(), overrides);
   }
 
+  async function analyzeProductWithAi(payload = {}) {
+    return ai.analyzeProductWithAi(getConfig(), payload);
+  }
+
   const ctx = {
     db,
     dataDir,
@@ -543,6 +570,7 @@ function initDb(customDataDir) {
     generateAiPlans,
     listSpiderAiModels,
     testAiConfig,
+    analyzeProductWithAi,
     syncDbToCloud: () => syncDbToCloud(ctx),
     scheduleDbSync: (delay) => scheduleDbSync(ctx, delay),
     getLastSyncTime

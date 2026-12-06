@@ -5,7 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#0b6aa8">
-  <title>Hifa — SaaS para Parejas</title>
+  <meta name="description" content="Hifa Parejas es tu espacio privado todo-en-uno para organizar economía compartida, planes con IA, ruleta, listas, tareas, recuerdos y metas en pareja desde web y Android.">
+  <title>Hifa — Tu espacio privado en pareja</title>
   <link rel="icon" type="image/jpeg" href="/assets/hifa-logo.jpg">
   <link rel="apple-touch-icon" href="/assets/hifa-logo.jpg">
   <link rel="manifest" href="/manifest.webmanifest">
@@ -32,10 +33,23 @@
   <!-- Auth View (Before Login) -->
   <main id="auth-view" class="main-area auth-view" hidden>
     <section class="hero" aria-labelledby="hero-title">
-      <img src="/assets/hifa-logo.jpg" alt="Logo oficial de Hifa" class="app-logo-hero">
-      <p class="hero-eyebrow"><i class="fa-solid fa-heart" aria-hidden="true"></i> Privado · Para dos · Web y Móvil</p>
+      <img src="/assets/hifa-logo.jpg" alt="Logo oficial de Hifa" class="app-logo-hero" width="84" height="84" fetchpriority="high">
+      <p class="hero-eyebrow"><i class="fa-solid fa-heart" aria-hidden="true"></i> Privado · Solo para dos · Web y Android</p>
       <h2 id="hero-title">Organicen su vida en pareja, <span class="hero-accent">juntos</span>.</h2>
-      <p class="hero-lead">Economía compartida, planes y citas con IA, journaling con fotos y videos, tareas, notitas en vivo, metas y recuerdos en un solo espacio diseñado para ustedes.</p>
+      <p class="hero-lead">
+        <strong>Hifa</strong> es la app privada todo-en-uno para que tú y tu pareja centralicen su dinero, citas con IA, compras, tareas, mensajes en vivo y recuerdos sin perder nada entre chats sueltos.
+      </p>
+      <div class="hero-actions">
+        <button type="button" class="btn btn-primary hero-cta" data-go-auth="register">
+          <i class="fa-solid fa-user-plus" aria-hidden="true"></i> Crear cuenta gratis
+        </button>
+        <button type="button" class="btn" data-go-auth="login">
+          <i class="fa-solid fa-right-to-bracket" aria-hidden="true"></i> Ya tengo cuenta
+        </button>
+        <a href="#que-es-hifa" class="btn">
+          <i class="fa-solid fa-compass" aria-hidden="true"></i> Ver qué incluye
+        </a>
+      </div>
       <ul class="hero-features" aria-label="Herramientas incluidas">
         <li><i class="fa-solid fa-wallet" aria-hidden="true"></i> Economía</li>
         <li><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> Planes IA y Citas</li>
@@ -46,14 +60,91 @@
         <li><i class="fa-solid fa-fire" aria-hidden="true"></i> Pregunta del día</li>
         <li><i class="fa-solid fa-hourglass-half" aria-hidden="true"></i> Cápsula del tiempo</li>
         <li><i class="fa-solid fa-bullseye" aria-hidden="true"></i> Metas</li>
+        <li><i class="fa-solid fa-spa" aria-hidden="true"></i> Ciclo menstrual</li>
       </ul>
+    </section>
+
+    <!-- Qué es Hifa: 4 pilares reales -->
+    <section id="que-es-hifa" class="landing-section" aria-labelledby="what-is-title">
+      <div class="section-intro">
+        <h2 id="what-is-title">¿Qué es Hifa y qué pueden hacer dentro?</h2>
+        <p class="text-muted">Un espacio compartido y privado donde cada herramienta diaria de pareja está pensada para ahorrar tiempo, evitar olvidos y fortalecer su vínculo.</p>
+      </div>
+      <div class="feature-pillars grid-2">
+        <article class="card pillar-card">
+          <span class="pillar-ico"><i class="fa-solid fa-wallet" aria-hidden="true"></i></span>
+          <h3>Economía compartida sin enredos</h3>
+          <p class="text-muted">Administren billeteras comunes o individuales, registren ingresos y egresos por categoría, configuren débitos automáticos mensuales y revisen el balance neto al instante.</p>
+        </article>
+        <article class="card pillar-card">
+          <span class="pillar-ico"><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i></span>
+          <h3>Citas con IA, ruleta y diario de recuerdos</h3>
+          <p class="text-muted">Reciban ideas de citas generadas por IA según sus gustos, decidan en segundos con la ruleta personalizable y guarden cada salida con fecha, lugar, calificación, fotos y videos.</p>
+        </article>
+        <article class="card pillar-card">
+          <span class="pillar-ico"><i class="fa-solid fa-fire" aria-hidden="true"></i></span>
+          <h3>Conexión diaria y detalles que enamoran</h3>
+          <p class="text-muted">Mantengan la racha con la Pregunta del Día, envíense Notitas escritas o dibujadas, sugieran antojos y sellen cartas en una Cápsula del Tiempo hasta su fecha de apertura.</p>
+        </article>
+        <article class="card pillar-card">
+          <span class="pillar-ico"><i class="fa-solid fa-list-check" aria-hidden="true"></i></span>
+          <h3>Rutina, compras y bienestar en sincronía</h3>
+          <p class="text-muted">Armen listas de compras con totales en vivo, tableros de tareas, calendario compartido, cuadernos Markdown y calendario inteligente del ciclo menstrual.</p>
+        </article>
+      </div>
+    </section>
+
+    <!-- Por qué usar Hifa + Comunidad Telegram APK Android -->
+    <section id="por-que-hifa" class="landing-section" aria-labelledby="why-use-title">
+      <div class="section-intro">
+        <h2 id="why-use-title">¿Por qué usar Hifa en lugar de chats y notas sueltas?</h2>
+        <p class="text-muted">Todo lo importante de su relación vive ordenado en un solo lugar, pensado exclusivamente para ustedes dos.</p>
+      </div>
+      <div class="why-hifa-grid grid-2">
+        <article class="stat-box why-item">
+          <h3><i class="fa-solid fa-layer-group" style="color:var(--brand);" aria-hidden="true"></i> Adiós al caos de apps dispersas</h3>
+          <p class="text-muted">Dejen de buscar precios, tareas o ideas de citas perdidas entre miles de mensajes de WhatsApp, hojas de cálculo y notas aisladas.</p>
+        </article>
+        <article class="stat-box why-item">
+          <h3><i class="fa-solid fa-shield-heart" style="color:var(--brand);" aria-hidden="true"></i> 100% privado, sin ruido social</h3>
+          <p class="text-muted">Sin anuncios, sin seguidores y sin feeds públicos. Solo pueden entrar quienes se vinculen con su código único de pareja.</p>
+        </article>
+        <article class="stat-box why-item">
+          <h3><i class="fa-solid fa-gift" style="color:var(--brand);" aria-hidden="true"></i> Sus gustos siempre a mano</h3>
+          <p class="text-muted">Guarden talles de ropa y calzado, comida favorita, flores, marcas, películas y fechas clave para acertar siempre en cada sorpresa.</p>
+        </article>
+        <article class="stat-box why-item">
+          <h3><i class="fa-solid fa-mobile-screen-button" style="color:var(--brand);" aria-hidden="true"></i> Sincronizado en Web y Android</h3>
+          <p class="text-muted">Úsenlo desde la computadora, tablet o celular con modo claro/oscuro automático, o descarguen el APK oficial de Android desde nuestra comunidad.</p>
+        </article>
+      </div>
+
+      <article id="comunidad-telegram" class="card telegram-card">
+        <div class="telegram-card-body">
+          <div class="telegram-icon-wrap" aria-hidden="true">
+            <i class="fa-brands fa-telegram"></i>
+          </div>
+          <div class="telegram-copy">
+            <span class="badge badge-success"><i class="fa-brands fa-android" aria-hidden="true"></i> App Android (APK) & Comunidad</span>
+            <h3>Únete a la comunidad oficial en Telegram</h3>
+            <p class="text-muted">
+              ¿Prefieres usar Hifa directo como app instalada en tu teléfono? En nuestro grupo oficial de Telegram publicamos las versiones actualizadas del <strong>APK para Android</strong>, novedades y soporte directo.
+            </p>
+          </div>
+        </div>
+        <div class="telegram-actions">
+          <a href="https://t.me/HifaCouple" target="_blank" rel="noopener noreferrer" class="btn btn-primary">
+            <i class="fa-brands fa-telegram" aria-hidden="true"></i> Abrir Telegram (@HifaCouple)
+          </a>
+        </div>
+      </article>
     </section>
 
     <section class="onboarding-steps grid-3" aria-label="Cómo empezar en Hifa">
       <article class="stat-box step-card">
         <span class="step-num">1</span>
         <h3>Crea tu cuenta</h3>
-        <p class="text-muted">Regístrate en segundos con tu correo y personaliza tu perfil.</p>
+        <p class="text-muted">Regístrate gratis en segundos con tu correo y foto opcional.</p>
       </article>
       <article class="stat-box step-card">
         <span class="step-num">2</span>
@@ -88,7 +179,7 @@
         <form id="form-login" action="/api/auth/login" method="POST">
           <div class="field">
             <label for="login-email">Correo electrónico *</label>
-            <input type="email" id="login-email" name="email" autocomplete="email" autocorrect="off" autocapitalize="none" spellcheck="false" required>
+            <input type="email" id="login-email" name="email" inputmode="email" autocomplete="email" autocorrect="off" autocapitalize="none" spellcheck="false" required>
           </div>
           <div class="field">
             <label for="login-password">Contraseña *</label>
@@ -119,7 +210,7 @@
             </div>
             <div class="field">
               <label for="reg-email">Correo *</label>
-              <input type="email" id="reg-email" name="email" autocomplete="email" autocorrect="off" autocapitalize="none" spellcheck="false" required>
+              <input type="email" id="reg-email" name="email" inputmode="email" autocomplete="email" autocorrect="off" autocapitalize="none" spellcheck="false" required>
             </div>
           </div>
           <div class="field">
@@ -134,6 +225,42 @@
         </form>
       </section>
     </div>
+
+    <section class="landing-section landing-faq" aria-labelledby="faq-heading">
+      <div class="section-intro">
+        <h2 id="faq-heading">Preguntas frecuentes</h2>
+      </div>
+      <details>
+        <summary>¿Realmente es un espacio privado solo para nosotros dos?</summary>
+        <div class="faq-answer">
+          <p>Sí. No existe perfil público ni red social: todas las herramientas compartidas se desbloquean únicamente cuando ambos vinculan su código único de pareja.</p>
+        </div>
+      </details>
+      <details>
+        <summary>¿Cómo vinculamos nuestras cuentas después de registrarnos?</summary>
+        <div class="faq-answer">
+          <p>Al crear tu cuenta obtienes un código tipo <code>HIFA-XXXXXX</code> y un link de invitación directo. Tu pareja solo tiene que ingresar ese código o abrir el link para quedar conectados al instante.</p>
+        </div>
+      </details>
+      <details>
+        <summary>¿Cómo descargo la app para Android (APK)?</summary>
+        <div class="faq-answer">
+          <p>Puedes usar Hifa directamente desde el navegador en cualquier dispositivo, o descargar el APK oficial de Android uniéndote a nuestra comunidad de Telegram en <a href="https://t.me/HifaCouple" target="_blank" rel="noopener noreferrer">https://t.me/HifaCouple</a>.</p>
+        </div>
+      </details>
+      <details>
+        <summary>¿Qué pasa si alguno olvida talles, comida favorita o fechas importantes?</summary>
+        <div class="faq-answer">
+          <p>Cada uno completa sus gustos y talles en el perfil de pareja. Quedan visibles en el Dashboard y sirven además para que la IA proponga citas acordes a los dos.</p>
+        </div>
+      </details>
+      <details>
+        <summary>¿Tiene algún costo empezar a usar Hifa?</summary>
+        <div class="faq-answer">
+          <p>No, crear tu cuenta, vincular a tu pareja y usar todos los módulos desde la web o la app Android es totalmente gratis.</p>
+        </div>
+      </details>
+    </section>
   </main>
 
   <!-- Authenticated App Shell -->
@@ -240,7 +367,10 @@
   </dialog>
 
   <footer class="app-footer">
-    Hifa Parejas · Tu espacio privado compartido en web y móvil
+    Hifa Parejas · Tu espacio privado compartido en web y móvil ·
+    <a href="https://t.me/HifaCouple" target="_blank" rel="noopener noreferrer">
+      <i class="fa-brands fa-telegram" aria-hidden="true"></i> Comunidad Telegram y APK Android
+    </a>
   </footer>
 
   <script type="module" src="/js/main.js"></script>

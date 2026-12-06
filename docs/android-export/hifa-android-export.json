@@ -278,6 +278,42 @@
         "path": "/api/v1/list-items/:id",
         "auth": true,
         "summary": "Eliminar ítem"
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/products",
+        "auth": true,
+        "summary": "Listar catálogo de productos (propios y públicos)"
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/products/lookup?barcode=...",
+        "auth": true,
+        "summary": "Buscar producto por código de barras/SKU"
+      },
+      {
+        "method": "POST",
+        "path": "/api/v1/products",
+        "auth": true,
+        "summary": "Crear producto (imagen, pack, categoría, SKU, público/privado)"
+      },
+      {
+        "method": "PUT",
+        "path": "/api/v1/products/:id",
+        "auth": true,
+        "summary": "Editar producto o cambiar visibilidad público/privado"
+      },
+      {
+        "method": "DELETE",
+        "path": "/api/v1/products/:id",
+        "auth": true,
+        "summary": "Eliminar producto propio"
+      },
+      {
+        "method": "POST",
+        "path": "/api/v1/products/ai-scan",
+        "auth": true,
+        "summary": "Escaneo multi-foto con IA/OCR para autocompletar o mejorar descripción"
       }
     ],
     "calendarAndNotes": [

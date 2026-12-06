@@ -2,6 +2,7 @@ process.env.NODE_ENV = 'test';
 process.env.CLOUD_SYNC = '0';
 process.env.DB_MODE = 'local';
 process.env.STORAGE_MODE = 'local';
+process.env.AI_PROVIDER = 'local';
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -37,6 +38,9 @@ async function runTests() {
     const indexHtml = await indexRes.text();
     assert.ok(indexHtml.includes('/js/main.js'), 'index.html must reference /js/main.js');
     assert.ok(!indexHtml.includes('btn-open-notifications'), 'btn-open-notifications must be removed');
+    assert.ok(indexHtml.includes('id="que-es-hifa"'), 'index.html must include Que es Hifa section');
+    assert.ok(indexHtml.includes('id="por-que-hifa"'), 'index.html must include Por que usar Hifa section');
+    assert.ok(indexHtml.includes('https://t.me/HifaCouple'), 'index.html must include Telegram APK link');
 
     const adminHtmlRes = await fetch(`${baseUrl}/admin`);
     assert.equal(adminHtmlRes.status, 200);
@@ -410,8 +414,10 @@ async function runTests() {
     const pg = await req(`/api/notebooks/${nb.id}/pages`, 'POST', { title: 'Pastas', markdown_content: '# Ñoquis\n- [ ] Papa\n- [ ] Harina' }, u1.token);
     assert.ok(pg.id);
 
-    const mens = await req('/api/menstrual', 'PUT', { lastStart: '2026-11-01', cycleDays: 28, periodDays: 5 }, u2.token);
-    assert.equal(mens.menstrual.nextPeriodStart, '2026-11-29');
+    const { getOffsetDate } = require('./lib/helpers');
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const mens = await req('/api/menstrual', 'PUT', { lastStart: todayIso, cycleDays: 28, periodDays: 5 }, u2.token);
+    assert.equal(mens.menstrual.nextPeriodStart, getOffsetDate(todayIso, 28));
 
     // 11b. Módulo dedicado de Ciclo Menstrual, Métodos Anticonceptivos y Algoritmo de 3 Meses
     const cycleInit = await req('/api/cycle?month=2026-11', 'GET', null, u1.token);
@@ -736,6 +742,186 @@ async function runTests() {
     assert.ok(fs.existsSync(path.join(__dirname, 'docs/android-export/hifa-logo.jpg')));
     assert.ok(fs.existsSync(path.join(__dirname, 'docs/android-export/hifa-android-export.json')));
     assert.ok(fs.existsSync(path.join(__dirname, 'docs/android-export/ANDROID_INTEGRATION_GUIDE.md')));
+
+    // 18. Cuentas Demo (ab@test.com y bc@test.com con clave 137546321) + datos completos
+    const forbiddenSeed = await fetch(`${baseUrl}/api/admin/seed-demo`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${u1.token}`, 'Content-Type': 'application/json' },
+      body: '{}'
+    });
+    assert.equal(forbiddenSeed.status, 403);
+
+    const seedRes1 = await req('/api/admin/seed-demo', 'POST', {}, adminLogin.token);
+    assert.equal(seedRes1.ok, true);
+    assert.equal(seedRes1.demo.users.length, 2);
+
+    // Idempotencia al ejecutar por segunda vez
+    const seedRes2 = await req('/api/admin/seed-demo', 'POST', {}, adminLogin.token);
+    assert.equal(seedRes2.ok, true);
+    assert.equal(seedRes2.demo.coupleId, seedRes1.demo.coupleId);
+
+    const demoLogin1 = await req('/api/auth/login', 'POST', { email: 'ab@test.com', password: '137546321' });
+    const demoLogin2 = await req('/api/auth/login', 'POST', { email: 'bc@test.com', password: '137546321' });
+    assert.ok(demoLogin1.token && demoLogin2.token);
+    assert.equal(demoLogin1.user.profile_completed, 1);
+    assert.equal(demoLogin2.user.profile_completed, 1);
+
+    const demoDash = await req('/api/dashboard', 'GET', null, demoLogin1.token);
+    assert.ok(demoDash.days_together > 0);
+    assert.equal(demoDash.streak_count, 14);
+    assert.ok(demoDash.pending_tasks.length >= 1);
+    assert.ok(demoDash.upcoming_events.length >= 1);
+    assert.ok(demoDash.active_goals.length >= 1);
+    assert.ok(demoDash.week_plan && demoDash.week_plan.title);
+
+    const demoEcon = await req('/api/economy', 'GET', null, demoLogin2.token);
+    assert.ok(demoEcon.wallets.length >= 3 && demoEcon.transactions.length >= 5);
+    const demoPlans = await req('/api/plans', 'GET', null, demoLogin1.token);
+    assert.ok(demoPlans.plans.some(p => p.couple_id === seedRes1.demo.coupleId && p.status === 'completed'));
+    const demoRoul = await req('/api/roulettes', 'GET', null, demoLogin1.token);
+    assert.ok(demoRoul.roulettes.length >= 3);
+    const demoCycle = await req('/api/cycle', 'GET', null, demoLogin2.token);
+    assert.equal(demoCycle.analysis.algorithmActive, true);
+    const demoProds = await req('/api/products?scope=all', 'GET', null, demoLogin1.token);
+    assert.ok(Array.isArray(demoProds.products) && demoProds.products.length >= 4);
+    assert.ok(demoProds.products.some(p => p.visibility === 'public'));
+    assert.ok(demoProds.products.some(p => p.visibility === 'private'));
+    const demoLists = await req('/api/lists', 'GET', null, demoLogin2.token);
+    assert.ok(demoLists.lists.some(l => l.items.some(i => Boolean(i.product_id))));
+
+    // 19. Módulo de Productos en Listas y Compras (CRUD, Pack, Barcode, Público/Privado, OCR multi-foto)
+    const prodCreate = await req('/api/products', 'POST', {
+      name: 'Yerba Mate Suave',
+      description: 'Paquete 1kg suave',
+      price: 4800,
+      quantity: '1 kg',
+      is_pack: false,
+      category: 'Almacén',
+      barcode: '7791234567890',
+      image_url: '/assets/hifa-logo.jpg',
+      extra_images: ['/assets/hifa-logo.jpg'],
+      visibility: 'private'
+    }, u1.token);
+    assert.ok(prodCreate.id && prodCreate.product);
+    assert.equal(prodCreate.product.visibility, 'private');
+    assert.equal(prodCreate.product.is_pack, false);
+
+    // Producto privado no debe aparecer en lookup de otra pareja (demoLogin1)
+    const demoLookupPrivate = await req('/api/products/lookup?barcode=7791234567890', 'GET', null, demoLogin1.token);
+    assert.equal(demoLookupPrivate.found, false);
+
+    // Cambiar visibilidad a público y marcar como pack
+    const prodToPublic = await req(`/api/products/${prodCreate.id}`, 'PUT', {
+      visibility: 'public',
+      is_pack: true,
+      quantity: 'Pack x 3 kg',
+      description: 'Pack ahorro 3x1kg yerba mate suave'
+    }, u2.token);
+    assert.equal(prodToPublic.ok, true);
+    assert.equal(prodToPublic.product.visibility, 'public');
+    assert.equal(prodToPublic.product.is_pack, true);
+
+    // Ahora sí alimenta el lookup público de otra pareja
+    const demoLookupPublic = await req('/api/products/lookup?barcode=7791234567890', 'GET', null, demoLogin1.token);
+    assert.equal(demoLookupPublic.found, true);
+    assert.equal(demoLookupPublic.product.name, 'Yerba Mate Suave');
+    assert.equal(demoLookupPublic.product.can_edit, false);
+
+    // Otra pareja no puede editar ni eliminar producto ajeno
+    const forbiddenProdDel = await fetch(`${baseUrl}/api/products/${prodCreate.id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${demoLogin1.token}` }
+    });
+    assert.equal(forbiddenProdDel.status, 404);
+
+    // Escaneo OCR multi-foto con Gemini mockeado y stub preparado
+    const scanPrepared = await req('/api/products/ai-scan', 'POST', {
+      barcode: '7791234567890',
+      images: [
+        { filename: 'frente.png', mimeType: 'image/png', base64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=' }
+      ]
+    }, u1.token);
+    assert.equal(scanPrepared.ok, true);
+    assert.equal(scanPrepared.ready, true);
+    assert.equal(scanPrepared.imagesReceived, 1);
+    assert.equal(scanPrepared.extracted.barcode, '7791234567890');
+
+    // Agregar producto a lista vinculando product_id
+    const listWithProdItem = await req(`/api/lists/${listRes.id}/items`, 'POST', {
+      name: prodToPublic.product.name,
+      price: prodToPublic.product.price,
+      quantity: prodToPublic.product.quantity,
+      product_id: prodCreate.id
+    }, u1.token);
+    assert.equal(listWithProdItem.item.product_id, prodCreate.id);
+
+    // Eliminar producto
+    const prodDel = await req(`/api/products/${prodCreate.id}`, 'DELETE', null, u1.token);
+    assert.equal(prodDel.ok, true);
+
+    // 20. Protección local: en desarrollo/pruebas locales NO subir a producción
+    const cloudSyncMod = require('./lib/cloud-sync');
+    const prevNodeEnv = process.env.NODE_ENV;
+    const prevVercel = process.env.VERCEL;
+    const prevAllow = process.env.ALLOW_CLOUD_SYNC_LOCAL;
+    const prevCloudSync = process.env.CLOUD_SYNC;
+    try {
+      process.env.NODE_ENV = 'development';
+      delete process.env.VERCEL;
+      delete process.env.ALLOW_CLOUD_SYNC_LOCAL;
+      process.env.CLOUD_SYNC = '1';
+      const blockedRes = await cloudSyncMod.syncDbToCloud({
+        dataDir: tmpDir,
+        getConfig: () => ({ db_mode: 'spiderweb', storage_mode: 'spiderweb', spiderapikey: 'x', spidercloudstrogaeid: '47' })
+      });
+      assert.equal(blockedRes.ok, false);
+      assert.equal(blockedRes.reason, 'local_protection_enabled');
+
+      // También debe bloquear restoreDbFromCloud en tests y cuando CLOUD_SYNC=0
+      process.env.NODE_ENV = 'test';
+      const restoreTestBlocked = await cloudSyncMod.restoreDbFromCloud(tmpDir, { force: true });
+      assert.equal(restoreTestBlocked.ok, true);
+      assert.equal(restoreTestBlocked.source, 'disabled');
+
+      // En producción (VERCEL=1), syncDbToCloud coalescea escrituras concurrentes sin descartar ninguna
+      process.env.NODE_ENV = 'production';
+      process.env.VERCEL = '1';
+      process.env.CLOUD_SYNC = '1';
+      const origFetchSync = global.fetch;
+      let uploadCount = 0;
+      const syncCtx = {
+        dataDir: tmpDir,
+        db: { exec: () => {} },
+        getConfig: () => ({ db_mode: 'spiderweb', storage_mode: 'spiderweb', spiderapikey: 'x', spidercloudstrogaeid: '47' })
+      };
+      global.fetch = async (url, opts) => {
+        if (opts && opts.method === 'POST') {
+          uploadCount++;
+          await new Promise(r => setTimeout(r, 20));
+          return { ok: true, json: async () => ({ success: true, file: { id: 100 + uploadCount } }) };
+        }
+        return { ok: true, json: async () => ({ files: [] }) };
+      };
+      try {
+        const [r1, r2] = await Promise.all([
+          cloudSyncMod.syncDbToCloud(syncCtx),
+          cloudSyncMod.syncDbToCloud(syncCtx)
+        ]);
+        assert.equal(r1.ok, true);
+        assert.equal(r2.ok, true);
+        assert.equal(uploadCount, 2);
+      } finally {
+        global.fetch = origFetchSync;
+      }
+    } finally {
+      process.env.NODE_ENV = prevNodeEnv;
+      if (prevVercel !== undefined) process.env.VERCEL = prevVercel;
+      else delete process.env.VERCEL;
+      if (prevAllow !== undefined) process.env.ALLOW_CLOUD_SYNC_LOCAL = prevAllow;
+      else delete process.env.ALLOW_CLOUD_SYNC_LOCAL;
+      if (prevCloudSync !== undefined) process.env.CLOUD_SYNC = prevCloudSync;
+      else delete process.env.CLOUD_SYNC;
+    }
 
     console.log('✓ Todos los tests de Fase 1, Fase 2, Herramientas, Vercel Serverless, Backups y SpiderWebAPI pasaron correctamente.');
   } finally {

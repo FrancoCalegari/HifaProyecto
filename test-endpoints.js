@@ -2,6 +2,7 @@ process.env.NODE_ENV = 'test';
 process.env.CLOUD_SYNC = '0';
 process.env.DB_MODE = 'local';
 process.env.STORAGE_MODE = 'local';
+process.env.AI_PROVIDER = 'local';
 
 const fs = require('node:fs');
 const os = require('node:os');
@@ -270,6 +271,46 @@ async function runEndpointAudit() {
       expect(d1.status === 200, 'DELETE list-item failed');
       const dl = await callApi(`/api/lists/${l.data.id}`, 'DELETE', null, t1);
       expect(dl.status === 200, 'DELETE list failed');
+
+      // Products CRUD, barcode lookup, AI/OCR scan prep & private vs public visibility isolation
+      const pPriv = await callApi('/api/products', 'POST', {
+        name: 'Aceite Privado',
+        description: 'Uso interno',
+        price: 3200,
+        quantity: '900ml',
+        is_pack: false,
+        category: 'Almacén',
+        barcode: '779000111222',
+        visibility: 'private'
+      }, t1);
+      expect(pPriv.status === 201 && pPriv.data.product.visibility === 'private', 'POST private product failed');
+
+      const otherLookupPriv = await callApi('/api/products/lookup?barcode=779000111222', 'GET', null, t3);
+      expect(otherLookupPriv.status === 200 && otherLookupPriv.data.found === false, 'Private product leaked in cross-couple lookup!');
+
+      // Switch to public -> visible in lookup for Couple 2, but cannot be edited/deleted by Couple 2
+      const pPub = await callApi(`/api/products/${pPriv.data.id}`, 'PUT', {
+        visibility: 'public',
+        is_pack: true,
+        quantity: 'Pack x 2'
+      }, t1);
+      expect(pPub.status === 200 && pPub.data.product.visibility === 'public' && pPub.data.product.is_pack === true, 'PUT product visibility failed');
+
+      const otherLookupPub = await callApi('/api/products/lookup?barcode=779000111222', 'GET', null, t3);
+      expect(otherLookupPub.status === 200 && otherLookupPub.data.found === true && otherLookupPub.data.product.can_edit === false, 'Public product lookup failed');
+
+      const otherEditAttempt = await callApi(`/api/products/${pPriv.data.id}`, 'PUT', { name: 'Hacked' }, t3);
+      expect(otherEditAttempt.status === 404, `Cross-couple product edit expected 404 got ${otherEditAttempt.status}`);
+
+      const tinyB64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+      const aiScan = await callApi('/api/products/ai-scan', 'POST', {
+        barcode: '779000111222',
+        images: [{ filename: 'frente.png', mimeType: 'image/png', base64: tinyB64 }, { filename: 'dorso.png', mimeType: 'image/png', dataUrl: `data:image/png;base64,${tinyB64}` }]
+      }, t1);
+      expect(aiScan.status === 200 && aiScan.data.ok && aiScan.data.imagesReceived === 2, 'POST /api/products/ai-scan failed');
+
+      const delProd = await callApi(`/api/products/${pPriv.data.id}`, 'DELETE', null, t1);
+      expect(delProd.status === 200, 'DELETE /api/products/:id failed');
     });
 
     // 8. Notitas & Shared Notes

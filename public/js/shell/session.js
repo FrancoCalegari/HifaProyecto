@@ -133,6 +133,16 @@ export function initAuth() {
     setAuthPanel(btn.dataset.authPanel);
   });
 
+  document.getElementById('auth-view')?.addEventListener('click', e => {
+    const cta = e.target.closest('[data-go-auth]');
+    if (!cta) return;
+    const targetPanel = cta.dataset.goAuth === 'register' ? 'register' : 'login';
+    setAuthPanel(targetPanel);
+    document.getElementById('auth-grid')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    const firstInput = document.getElementById(targetPanel === 'register' ? 'reg-first-name' : 'login-email');
+    if (firstInput) setTimeout(() => firstInput.focus({ preventScroll: true }), 250);
+  });
+
   document.getElementById('form-login')?.addEventListener('submit', async e => {
     e.preventDefault();
     try {

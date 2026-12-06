@@ -8,6 +8,7 @@ const {
   buildAndroidExportPayload,
   buildAndroidMarkdownGuide
 } = require('../lib/android-export');
+const { seedDemoCouple } = require('../lib/demo-seed');
 
 module.exports = async function handle(c) {
   const { req, apiPath, ctx, db, user, send } = c;
@@ -209,6 +210,12 @@ module.exports = async function handle(c) {
       json: jsonSpec,
       markdown: markdownGuide
     });
+  }
+
+  // 13. Sembrar o restaurar cuentas demo (ab@test.com y bc@test.com) con datos completos
+  if (apiPath === '/api/admin/seed-demo' && req.method === 'POST') {
+    const result = seedDemoCouple(db);
+    return send(200, { ok: true, demo: result });
   }
 
   return send(404, { error: 'Endpoint de administración no encontrado' });

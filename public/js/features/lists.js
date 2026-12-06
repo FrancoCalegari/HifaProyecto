@@ -1,9 +1,67 @@
 import { api } from '../core/api.js';
 import { escapeHtml, formatMoney } from '../core/utils.js';
+import { fileToUploadedUrl, filesToUploadedMedia } from '../core/upload.js';
 
-/* ================= LISTAS (COMPRAS, PRECIOS, ITEMS) ================= */
+/* ================= LISTAS Y COMPRAS + CATÁLOGO DE PRODUCTOS ================= */
 
 let cachedLists = [];
+let cachedProducts = [];
+let activeSubTab = 'lists'; // 'lists' | 'products'
+let productFilterText = '';
+let productFilterVisibility = 'all';
+let productFilterCategory = '';
+
+const DEFAULT_CATEGORIES = [
+  'Almacén',
+  'Bebidas',
+  'Lácteos',
+  'Limpieza',
+  'Carnicería / Verdulería',
+  'Panadería / Snacks',
+  'Farmacia / Cuidado',
+  'Hogar',
+  'General'
+];
+
+function fileToDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
+async function detectBarcodeFromFile(file) {
+  if (!file || !('BarcodeDetector' in window)) return '';
+  try {
+    const formats = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'qr_code', 'itf'];
+    const detector = new window.BarcodeDetector({ formats });
+    let bitmap = null;
+    if ('createImageBitmap' in window) {
+      bitmap = await createImageBitmap(file);
+    } else {
+      const img = new Image();
+      const url = URL.createObjectURL(file);
+      try {
+        await new Promise((res, rej) => {
+          img.onload = res;
+          img.onerror = rej;
+          img.src = url;
+        });
+        bitmap = img;
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    }
+    const results = await detector.detect(bitmap);
+    if (bitmap && typeof bitmap.close === 'function') bitmap.close();
+    const first = Array.isArray(results) ? results.find(r => r?.rawValue) : null;
+    return first ? String(first.rawValue).trim() : '';
+  } catch {
+    return '';
+  }
+}
 
 function recalcAndSortList(list, serverTotals = null) {
   list.items = (list.items || []).slice().sort((a, b) => {
@@ -23,6 +81,10 @@ function recalcAndSortList(list, serverTotals = null) {
 
 function renderListCardInner(l) {
   const items = l.items || [];
+  const quickProductOptions = cachedProducts
+    .map(p => `<option value="${p.id}">${escapeHtml(p.name)} (${escapeHtml(p.quantity)} · ${formatMoney(p.price)})</option>`)
+    .join('');
+
   return `
     <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem;">
       <h3 style="margin:0;"><i class="fa-solid fa-list-ul"></i> ${escapeHtml(l.name)}</h3>
@@ -36,6 +98,20 @@ function renderListCardInner(l) {
       <input type="text" name="quantity" value="1" placeholder="Cant." aria-label="Cantidad">
       <button type="submit" class="btn btn-primary" aria-label="Agregar ítem"><i class="fa-solid fa-plus"></i></button>
     </form>
+
+    ${
+      cachedProducts.length > 0
+        ? `<div class="list-quick-product-bar">
+            <select data-quick-product-select="${l.id}" aria-label="Elegir producto guardado para ${escapeHtml(l.name)}">
+              <option value="">+ Agregar desde Productos...</option>
+              ${quickProductOptions}
+            </select>
+            <button type="button" class="btn btn-sm" data-action="quick-add-product-to-list" data-list-id="${l.id}">
+              <i class="fa-solid fa-basket-shopping"></i> Sumar
+            </button>
+          </div>`
+        : ''
+    }
 
     ${
       items.length === 0
@@ -84,6 +160,10 @@ function syncListCardDom(listId, { focusInput = false } = {}) {
   }
 }
 
+function syncAllListsQuickSelects() {
+  cachedLists.forEach(l => syncListCardDom(l.id));
+}
+
 function findListAndItem(itemId, listIdHint = null) {
   const numericItemId = Number(itemId);
   if (listIdHint !== null && listIdHint !== undefined) {
@@ -98,34 +178,326 @@ function findListAndItem(itemId, listIdHint = null) {
   return { list: null, item: null };
 }
 
-async function renderListsTab(container) {
-  const { lists } = await api('/api/lists');
-  cachedLists = (lists || []).map(l => {
+function getFilteredProducts() {
+  const q = productFilterText.trim().toLowerCase();
+  const cat = productFilterCategory.trim().toLowerCase();
+  return cachedProducts.filter(p => {
+    if (productFilterVisibility === 'mine' && !p.can_edit) return false;
+    if (productFilterVisibility === 'public' && p.visibility !== 'public') return false;
+    if (cat && String(p.category || '').toLowerCase() !== cat) return false;
+    if (q) {
+      const hay = `${p.name} ${p.description} ${p.category} ${p.barcode}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+}
+
+function renderProductCard(p) {
+  const isPublic = p.visibility === 'public';
+  const listOptions = cachedLists.map(l => `<option value="${l.id}">${escapeHtml(l.name)}</option>`).join('');
+
+  return `
+    <article class="card product-card" data-product-card="${p.id}">
+      <div class="product-card-top">
+        ${
+          p.image_url
+            ? `<img src="${escapeHtml(p.image_url)}" alt="${escapeHtml(p.name)}" class="product-thumb" loading="lazy">`
+            : `<div class="product-thumb product-thumb-empty" aria-hidden="true"><i class="fa-solid fa-box-open"></i></div>`
+        }
+        <div class="product-card-meta">
+          <div class="product-badges">
+            <span class="badge ${isPublic ? 'badge-success' : ''}">
+              <i class="fa-solid ${isPublic ? 'fa-globe' : 'fa-lock'}" aria-hidden="true"></i>
+              ${isPublic ? 'Público' : 'Privado'}
+            </span>
+            ${p.is_pack ? '<span class="badge"><i class="fa-solid fa-boxes-stacked" aria-hidden="true"></i> Pack</span>' : ''}
+            <span class="badge">${escapeHtml(p.category || 'General')}</span>
+          </div>
+          <h3 class="product-title">${escapeHtml(p.name)}</h3>
+          <div class="product-price-qty">
+            <strong class="product-price">${formatMoney(p.price)}</strong>
+            <span class="text-muted">· Cant: ${escapeHtml(p.quantity || '1')}</span>
+          </div>
+          ${
+            p.barcode
+              ? `<div class="product-barcode"><i class="fa-solid fa-barcode" aria-hidden="true"></i> <code>${escapeHtml(p.barcode)}</code></div>`
+              : ''
+          }
+        </div>
+      </div>
+
+      ${p.description ? `<p class="text-muted product-desc">${escapeHtml(p.description)}</p>` : ''}
+
+      <div class="product-card-actions">
+        ${
+          cachedLists.length > 0
+            ? `<div class="product-add-list-group">
+                <select data-target-list-for-product="${p.id}" aria-label="Lista destino para ${escapeHtml(p.name)}">
+                  ${listOptions}
+                </select>
+                <button type="button" class="btn btn-sm btn-primary" data-action="add-product-to-list" data-id="${p.id}">
+                  <i class="fa-solid fa-cart-plus"></i> A lista
+                </button>
+              </div>`
+            : '<small class="text-muted">Crea una lista para sumarlo</small>'
+        }
+        ${
+          p.can_edit
+            ? `<div style="display:flex; gap:0.35rem;">
+                <button type="button" class="btn btn-sm" data-action="edit-product" data-id="${p.id}" title="Editar producto">
+                  <i class="fa-solid fa-pen-to-square"></i> Editar
+                </button>
+                <button type="button" class="btn btn-sm btn-danger" data-action="delete-product" data-id="${p.id}" title="Eliminar producto">
+                  <i class="fa-solid fa-trash-can"></i>
+                </button>
+              </div>`
+            : '<small class="text-muted">Catálogo público</small>'
+        }
+      </div>
+    </article>
+  `;
+}
+
+function renderProductsGrid() {
+  const grid = document.getElementById('products-grid');
+  const countBadge = document.getElementById('products-count-badge');
+  if (!grid) return;
+
+  const filtered = getFilteredProducts();
+  if (countBadge) countBadge.textContent = `${filtered.length} producto${filtered.length === 1 ? '' : 's'}`;
+
+  if (filtered.length === 0) {
+    grid.innerHTML = `
+      <section class="card" style="grid-column: 1 / -1;">
+        <p class="text-muted" style="margin:0;">No hay productos que coincidan con tu búsqueda. ¡Agrega uno nuevo o cambia los filtros!</p>
+      </section>
+    `;
+    return;
+  }
+
+  grid.innerHTML = filtered.map(renderProductCard).join('');
+}
+
+function refreshCategoryFilterOptions() {
+  const select = document.getElementById('prod-filter-category');
+  if (!select) return;
+  const cats = Array.from(
+    new Set(cachedProducts.map(p => String(p.category || '').trim()).filter(Boolean))
+  ).sort((a, b) => a.localeCompare(b));
+  const current = productFilterCategory;
+  select.innerHTML = [
+    '<option value="">Todas las categorías</option>',
+    ...cats.map(c => `<option value="${escapeHtml(c)}" ${c === current ? 'selected' : ''}>${escapeHtml(c)}</option>`)
+  ].join('');
+}
+
+function setSubTab(mode) {
+  activeSubTab = mode === 'products' ? 'products' : 'lists';
+  const listsPanel = document.getElementById('lists-subpanel');
+  const productsPanel = document.getElementById('products-subpanel');
+  if (listsPanel) listsPanel.hidden = activeSubTab !== 'lists';
+  if (productsPanel) productsPanel.hidden = activeSubTab !== 'products';
+
+  document.querySelectorAll('[data-action="switch-lists-tab"]').forEach(btn => {
+    const active = btn.dataset.tabMode === activeSubTab;
+    btn.classList.toggle('btn-primary', active);
+    btn.setAttribute('aria-selected', String(active));
+  });
+}
+
+function fillProductModal(product = null, { preserveBarcode = false } = {}) {
+  const isEdit = Boolean(product && product.id);
+  const titleEl = document.getElementById('dialog-product-title');
+  const idInput = document.getElementById('prod-id');
+  const existingImgInput = document.getElementById('prod-existing-image-url');
+  const existingExtraInput = document.getElementById('prod-existing-extra-images');
+  const ocrInput = document.getElementById('prod-ocr-raw-text');
+  const fileInput = document.getElementById('prod-image-file');
+  const extraFilesInput = document.getElementById('prod-extra-files');
+  const previewEl = document.getElementById('prod-image-preview');
+  const scanStatusEl = document.getElementById('prod-scan-status');
+
+  if (titleEl) {
+    titleEl.innerHTML = isEdit
+      ? '<i class="fa-solid fa-pen-to-square"></i> Editar Producto'
+      : '<i class="fa-solid fa-box-open"></i> Cargar Producto';
+  }
+  if (idInput) idInput.value = isEdit ? String(product.id) : '';
+  if (existingImgInput) existingImgInput.value = product?.image_url || '';
+  if (existingExtraInput) existingExtraInput.value = JSON.stringify(product?.extra_images || []);
+  if (ocrInput) ocrInput.value = product?.ocr_raw_text || '';
+  if (fileInput) fileInput.value = '';
+  if (extraFilesInput) extraFilesInput.value = '';
+
+  document.getElementById('prod-name').value = product?.name || '';
+  document.getElementById('prod-description').value = product?.description || '';
+  document.getElementById('prod-price').value = product?.price !== undefined ? product.price : '';
+  document.getElementById('prod-quantity').value = product?.quantity || '1';
+  document.getElementById('prod-is-pack').checked = Boolean(product?.is_pack);
+  document.getElementById('prod-category').value = product?.category || 'General';
+  if (!preserveBarcode) {
+    document.getElementById('prod-barcode').value = product?.barcode || '';
+  }
+  document.getElementById('prod-visibility').value = product?.visibility === 'public' ? 'public' : 'private';
+
+  if (previewEl) {
+    if (product?.image_url) {
+      previewEl.innerHTML = `<img src="${escapeHtml(product.image_url)}" alt="Vista previa" class="product-modal-preview-img">`;
+      previewEl.hidden = false;
+    } else {
+      previewEl.innerHTML = '';
+      previewEl.hidden = true;
+    }
+  }
+  if (scanStatusEl) {
+    scanStatusEl.textContent = '';
+    scanStatusEl.hidden = true;
+  }
+}
+
+async function runBarcodeLookupIntoForm(code, ctx) {
+  const cleanCode = String(code || '').trim();
+  const scanStatusEl = document.getElementById('prod-scan-status');
+  if (!cleanCode) return false;
+
+  if (scanStatusEl) {
+    scanStatusEl.hidden = false;
+    scanStatusEl.className = 'text-muted';
+    scanStatusEl.textContent = `Buscando código ${cleanCode} en la base de datos...`;
+  }
+
+  try {
+    const res = await api(`/api/products/lookup?barcode=${encodeURIComponent(cleanCode)}`);
+    if (res.found && res.product) {
+      const p = res.product;
+      const nameEl = document.getElementById('prod-name');
+      const descEl = document.getElementById('prod-description');
+      const priceEl = document.getElementById('prod-price');
+      const qtyEl = document.getElementById('prod-quantity');
+      const packEl = document.getElementById('prod-is-pack');
+      const catEl = document.getElementById('prod-category');
+      const existingImgEl = document.getElementById('prod-existing-image-url');
+      const previewEl = document.getElementById('prod-image-preview');
+
+      if (nameEl && !nameEl.value.trim()) nameEl.value = p.name || '';
+      if (descEl) descEl.value = p.description || descEl.value;
+      if (priceEl && !priceEl.value) priceEl.value = p.price ?? '';
+      if (qtyEl && (!qtyEl.value || qtyEl.value === '1')) qtyEl.value = p.quantity || '1';
+      if (packEl) packEl.checked = Boolean(p.is_pack);
+      if (catEl && (!catEl.value || catEl.value === 'General')) catEl.value = p.category || 'General';
+      if (existingImgEl && !existingImgEl.value && p.image_url) {
+        existingImgEl.value = p.image_url;
+        if (previewEl && previewEl.hidden) {
+          previewEl.innerHTML = `<img src="${escapeHtml(p.image_url)}" alt="Vista previa" class="product-modal-preview-img">`;
+          previewEl.hidden = false;
+        }
+      }
+
+      if (scanStatusEl) {
+        scanStatusEl.className = 'text-ok';
+        scanStatusEl.textContent = `Producto encontrado (${p.name}): se autocompletaron los datos y la descripción.`;
+      }
+      ctx?.showStatus('Producto encontrado por código de barras.');
+      return true;
+    }
+
+    if (scanStatusEl) {
+      scanStatusEl.className = 'text-muted';
+      scanStatusEl.textContent = `Código ${cleanCode} no encontrado en el catálogo. Completa los datos manualmente.`;
+    }
+    return false;
+  } catch (err) {
+    if (scanStatusEl) {
+      scanStatusEl.className = 'text-danger';
+      scanStatusEl.textContent = err.message;
+    }
+    return false;
+  }
+}
+
+async function renderListsTab(container, ctx) {
+  const [listsRes, productsRes] = await Promise.all([api('/api/lists'), api('/api/products')]);
+  cachedLists = (listsRes.lists || []).map(l => {
     const copy = { ...l, items: [...(l.items || [])] };
     recalcAndSortList(copy);
     return copy;
   });
+  cachedProducts = productsRes.products || [];
 
   container.innerHTML = `
-    <section class="card">
-      <h2><i class="fa-solid fa-cart-shopping"></i> Sistema de Listas Compartidas (Compras, Supermercado, etc.)</h2>
-      <form id="form-new-list" style="display:flex; gap:0.75rem; flex-wrap:wrap; align-items:flex-end;">
-        <div class="field" style="flex:1; margin:0;">
-          <label for="list-name">Nombre de nueva lista *</label>
-          <input type="text" id="list-name" name="name" placeholder="Ej: Supermercado Mensual, Farmacia, Viaje" required>
-        </div>
-        <button type="submit" class="btn btn-primary"><i class="fa-solid fa-plus"></i> Crear Lista</button>
-      </form>
-    </section>
+    <div class="lists-subtabs" role="tablist" aria-label="Secciones de Listas y Compras">
+      <button type="button" class="btn ${activeSubTab === 'lists' ? 'btn-primary' : ''}" role="tab" aria-selected="${activeSubTab === 'lists'}" data-action="switch-lists-tab" data-tab-mode="lists">
+        <i class="fa-solid fa-cart-shopping"></i> Mis Listas (${cachedLists.length})
+      </button>
+      <button type="button" class="btn ${activeSubTab === 'products' ? 'btn-primary' : ''}" role="tab" aria-selected="${activeSubTab === 'products'}" data-action="switch-lists-tab" data-tab-mode="products">
+        <i class="fa-solid fa-boxes-stacked"></i> Productos (${cachedProducts.length})
+      </button>
+    </div>
 
-    <div id="lists-grid" class="grid-2">
-      ${
-        cachedLists.length === 0
-          ? '<section id="lists-empty-state" class="card" style="grid-column: 1 / -1;"><p class="text-muted" style="margin:0;">Aún no tienen listas creadas. ¡Crea la primera arriba!</p></section>'
-          : cachedLists
-              .map(l => `<section class="card" data-list-card="${l.id}">${renderListCardInner(l)}</section>`)
-              .join('')
-      }
+    <!-- SUBPESTAÑA 1: MIS LISTAS -->
+    <div id="lists-subpanel" ${activeSubTab !== 'lists' ? 'hidden' : ''}>
+      <section class="card">
+        <h2><i class="fa-solid fa-cart-shopping"></i> Sistema de Listas Compartidas (Compras, Supermercado, etc.)</h2>
+        <form id="form-new-list" style="display:flex; gap:0.75rem; flex-wrap:wrap; align-items:flex-end;">
+          <div class="field" style="flex:1; margin:0;">
+            <label for="list-name">Nombre de nueva lista *</label>
+            <input type="text" id="list-name" name="name" placeholder="Ej: Supermercado Mensual, Farmacia, Viaje" required>
+          </div>
+          <button type="submit" class="btn btn-primary"><i class="fa-solid fa-plus"></i> Crear Lista</button>
+        </form>
+      </section>
+
+      <div id="lists-grid" class="grid-2">
+        ${
+          cachedLists.length === 0
+            ? '<section id="lists-empty-state" class="card" style="grid-column: 1 / -1;"><p class="text-muted" style="margin:0;">Aún no tienen listas creadas. ¡Crea la primera arriba!</p></section>'
+            : cachedLists
+                .map(l => `<section class="card" data-list-card="${l.id}">${renderListCardInner(l)}</section>`)
+                .join('')
+        }
+      </div>
+    </div>
+
+    <!-- SUBPESTAÑA 2: CATÁLOGO DE PRODUCTOS -->
+    <div id="products-subpanel" ${activeSubTab !== 'products' ? 'hidden' : ''}>
+      <section class="card">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.75rem;">
+          <div>
+            <h2 style="margin:0;"><i class="fa-solid fa-boxes-stacked" style="color:var(--brand);"></i> Catálogo de Productos</h2>
+            <p class="text-muted" style="margin:0.2rem 0 0 0;">
+              Guarda tus productos privados o compártelos en la base pública para cargarlos automáticamente por código de barras.
+            </p>
+          </div>
+          <div style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap;">
+            <span id="products-count-badge" class="badge">${cachedProducts.length} productos</span>
+            <button type="button" class="btn btn-primary" data-action="open-new-product">
+              <i class="fa-solid fa-plus"></i> Nuevo Producto
+            </button>
+          </div>
+        </div>
+
+        <div class="products-filters-grid">
+          <div class="field" style="margin:0;">
+            <label for="prod-search-input">Buscar producto o código/SKU</label>
+            <input type="search" id="prod-search-input" value="${escapeHtml(productFilterText)}" placeholder="Nombre, descripción, código de barras...">
+          </div>
+          <div class="field" style="margin:0;">
+            <label for="prod-filter-visibility">Visibilidad</label>
+            <select id="prod-filter-visibility">
+              <option value="all" ${productFilterVisibility === 'all' ? 'selected' : ''}>Todos (Míos + Públicos)</option>
+              <option value="mine" ${productFilterVisibility === 'mine' ? 'selected' : ''}>Solo nuestros (Privados + Propios)</option>
+              <option value="public" ${productFilterVisibility === 'public' ? 'selected' : ''}>Base Pública</option>
+            </select>
+          </div>
+          <div class="field" style="margin:0;">
+            <label for="prod-filter-category">Categoría</label>
+            <select id="prod-filter-category"></select>
+          </div>
+        </div>
+      </section>
+
+      <div id="products-grid" class="grid-2"></div>
     </div>
 
     <!-- Diálogo nativo: Editar Ítem de Lista -->
@@ -154,10 +526,154 @@ async function renderListsTab(container) {
         </div>
       </form>
     </dialog>
+
+    <!-- Diálogo nativo: Crear / Editar Producto -->
+    <dialog id="dialog-product" aria-labelledby="dialog-product-title">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; margin-bottom:0.75rem;">
+        <h2 id="dialog-product-title" style="margin:0;"><i class="fa-solid fa-box-open"></i> Cargar Producto</h2>
+        <button type="button" class="btn btn-sm" data-action="close-product-dialog" aria-label="Cerrar"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+
+      <form id="form-product">
+        <input type="hidden" id="prod-id" name="id">
+        <input type="hidden" id="prod-existing-image-url" name="existing_image_url">
+        <input type="hidden" id="prod-existing-extra-images" name="existing_extra_images">
+        <input type="hidden" id="prod-ocr-raw-text" name="ocr_raw_text">
+
+        <div class="grid-2">
+          <div class="field">
+            <label for="prod-image-file">Foto del producto (escanea código de barras si es visible)</label>
+            <input type="file" id="prod-image-file" accept="image/*">
+          </div>
+          <div class="field">
+            <label for="prod-extra-files">Fotos adicionales (para galería / OCR multi-foto)</label>
+            <input type="file" id="prod-extra-files" accept="image/*" multiple>
+          </div>
+        </div>
+
+        <div id="prod-image-preview" class="product-modal-preview" hidden></div>
+
+        <div class="field">
+          <label for="prod-barcode">Código de barras / SKU</label>
+          <div style="display:flex; gap:0.45rem; flex-wrap:wrap;">
+            <input type="text" id="prod-barcode" name="barcode" placeholder="Ej: 7790895000997" style="flex:1; min-width:170px;">
+            <button type="button" class="btn btn-sm" data-action="lookup-product-barcode">
+              <i class="fa-solid fa-magnifying-glass"></i> Buscar código
+            </button>
+            <button type="button" class="btn btn-sm" data-action="ai-scan-product" title="Analizar fotos con IA / OCR para completar o mejorar la descripción">
+              <i class="fa-solid fa-wand-magic-sparkles"></i> Analizar IA/OCR
+            </button>
+          </div>
+          <small id="prod-scan-status" hidden style="display:block; margin-top:0.35rem;"></small>
+        </div>
+
+        <div class="grid-2">
+          <div class="field">
+            <label for="prod-name">Nombre del producto *</label>
+            <input type="text" id="prod-name" name="name" placeholder="Ej: Café Molido 500g" required>
+          </div>
+          <div class="field">
+            <label for="prod-category">Categoría</label>
+            <input type="text" id="prod-category" name="category" list="prod-categories-list" value="General">
+            <datalist id="prod-categories-list">
+              ${DEFAULT_CATEGORIES.map(c => `<option value="${escapeHtml(c)}">`).join('')}
+            </datalist>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="prod-description">Descripción</label>
+          <textarea id="prod-description" name="description" rows="2" placeholder="Marca, sabor, presentación, notas..."></textarea>
+        </div>
+
+        <div class="grid-3">
+          <div class="field">
+            <label for="prod-price">Precio</label>
+            <input type="number" id="prod-price" name="price" step="0.01" min="0" placeholder="0.00">
+          </div>
+          <div class="field">
+            <label for="prod-quantity">Cantidad / Presentación</label>
+            <input type="text" id="prod-quantity" name="quantity" value="1" placeholder="Ej: 1, 500g, 6 u.">
+          </div>
+          <div class="field">
+            <label for="prod-visibility">Visibilidad del producto</label>
+            <select id="prod-visibility" name="visibility">
+              <option value="private">Privado (solo ustedes)</option>
+              <option value="public">Público (catálogo compartido)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="field" style="margin-top:0.25rem;">
+          <label style="display:flex; align-items:center; gap:0.5rem; cursor:pointer; font-weight:600;">
+            <input type="checkbox" id="prod-is-pack" name="is_pack">
+            ¿Es un pack / combo de varias unidades?
+          </label>
+        </div>
+
+        <div style="display:flex; justify-content:flex-end; gap:0.5rem; margin-top:1rem;">
+          <button type="button" class="btn" data-action="close-product-dialog">Cancelar</button>
+          <button type="submit" id="btn-save-product" class="btn btn-primary">
+            <i class="fa-solid fa-floppy-disk"></i> Guardar Producto
+          </button>
+        </div>
+      </form>
+    </dialog>
   `;
+
+  refreshCategoryFilterOptions();
+  renderProductsGrid();
 
   document.getElementById('btn-close-edit-item')?.addEventListener('click', () => {
     document.getElementById('dialog-edit-item')?.close();
+  });
+
+  document.getElementById('prod-search-input')?.addEventListener('input', e => {
+    productFilterText = e.target.value || '';
+    renderProductsGrid();
+  });
+
+  document.getElementById('prod-filter-visibility')?.addEventListener('change', e => {
+    productFilterVisibility = e.target.value || 'all';
+    renderProductsGrid();
+  });
+
+  document.getElementById('prod-filter-category')?.addEventListener('change', e => {
+    productFilterCategory = e.target.value || '';
+    renderProductsGrid();
+  });
+
+  document.getElementById('prod-barcode')?.addEventListener('keydown', e => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      runBarcodeLookupIntoForm(e.target.value, ctx);
+    }
+  });
+
+  document.getElementById('prod-image-file')?.addEventListener('change', async e => {
+    const file = e.target.files?.[0];
+    const previewEl = document.getElementById('prod-image-preview');
+    const scanStatusEl = document.getElementById('prod-scan-status');
+    if (!file) return;
+
+    try {
+      const dataUrl = await fileToDataUrl(file);
+      if (previewEl) {
+        previewEl.innerHTML = `<img src="${escapeHtml(dataUrl)}" alt="Vista previa" class="product-modal-preview-img">`;
+        previewEl.hidden = false;
+      }
+    } catch (_) {}
+
+    const detected = await detectBarcodeFromFile(file);
+    if (detected) {
+      const barcodeInput = document.getElementById('prod-barcode');
+      if (barcodeInput) barcodeInput.value = detected;
+      await runBarcodeLookupIntoForm(detected, ctx);
+    } else if (scanStatusEl && !document.getElementById('prod-barcode')?.value) {
+      scanStatusEl.hidden = false;
+      scanStatusEl.className = 'text-muted';
+      scanStatusEl.textContent = 'Foto cargada. Si tiene código de barras, puedes ingresarlo o pulsar "Analizar IA/OCR".';
+    }
   });
 }
 
@@ -165,12 +681,146 @@ export default {
   id: 'lists',
   render: renderListsTab,
   actions: {
+    'switch-lists-tab': (_ctx, el) => {
+      setSubTab(el.dataset.tabMode);
+    },
+    'open-new-product': () => {
+      fillProductModal(null);
+      document.getElementById('dialog-product')?.showModal();
+    },
+    'edit-product': (_ctx, el) => {
+      const prod = cachedProducts.find(p => Number(p.id) === Number(el.dataset.id));
+      if (!prod) return;
+      fillProductModal(prod);
+      document.getElementById('dialog-product')?.showModal();
+    },
+    'close-product-dialog': () => {
+      const dialog = document.getElementById('dialog-product');
+      if (dialog?.open) dialog.close();
+    },
+    'lookup-product-barcode': async (ctx) => {
+      const code = document.getElementById('prod-barcode')?.value;
+      await runBarcodeLookupIntoForm(code, ctx);
+    },
+    'ai-scan-product': async (ctx) => {
+      const mainFile = document.getElementById('prod-image-file')?.files?.[0];
+      const extraFiles = Array.from(document.getElementById('prod-extra-files')?.files || []);
+      const allFiles = [mainFile, ...extraFiles].filter(Boolean);
+      const barcode = document.getElementById('prod-barcode')?.value?.trim() || '';
+      const currentDescription = document.getElementById('prod-description')?.value?.trim() || '';
+      const scanStatusEl = document.getElementById('prod-scan-status');
+
+      if (allFiles.length === 0 && !barcode) {
+        ctx.showStatus('Selecciona al menos una foto o ingresa un código de barras para analizar.', true);
+        return;
+      }
+
+      if (scanStatusEl) {
+        scanStatusEl.hidden = false;
+        scanStatusEl.className = 'text-muted';
+        scanStatusEl.textContent = 'Analizando imagen(es) con IA / OCR...';
+      }
+
+      const images = [];
+      for (const f of allFiles.slice(0, 5)) {
+        const dataUrl = await fileToDataUrl(f);
+        images.push({ filename: f.name, mimeType: f.type || 'image/jpeg', dataUrl });
+      }
+
+      const res = await api('/api/products/ai-scan', {
+        method: 'POST',
+        body: { images, barcode, currentDescription }
+      });
+
+      const ext = res.extracted || {};
+      if (ext.name && !document.getElementById('prod-name').value.trim()) {
+        document.getElementById('prod-name').value = ext.name;
+      }
+      if (ext.description) {
+        document.getElementById('prod-description').value = ext.description;
+      }
+      if (ext.category) document.getElementById('prod-category').value = ext.category;
+      if (ext.quantity) document.getElementById('prod-quantity').value = ext.quantity;
+      if (ext.is_pack !== undefined) document.getElementById('prod-is-pack').checked = Boolean(ext.is_pack);
+      if (ext.barcode && !document.getElementById('prod-barcode').value.trim()) {
+        document.getElementById('prod-barcode').value = ext.barcode;
+      }
+      if (ext.ocr_text) document.getElementById('prod-ocr-raw-text').value = ext.ocr_text;
+
+      if (scanStatusEl) {
+        scanStatusEl.className = 'text-ok';
+        scanStatusEl.textContent = res.message || `Análisis completado (${res.provider}).`;
+      }
+      ctx.showStatus(res.provider === 'gemini-vision-ocr' ? 'Descripción completada con IA OCR.' : 'Fotos procesadas y listas para OCR.');
+    },
+    'delete-product': async (ctx, el) => {
+      const id = Number(el.dataset.id);
+      await api(`/api/products/${id}`, { method: 'DELETE' });
+      cachedProducts = cachedProducts.filter(p => Number(p.id) !== id);
+      refreshCategoryFilterOptions();
+      renderProductsGrid();
+      syncAllListsQuickSelects();
+      ctx.showStatus('Producto eliminado.');
+    },
+    'add-product-to-list': async (ctx, el) => {
+      const prodId = Number(el.dataset.id);
+      const prod = cachedProducts.find(p => Number(p.id) === prodId);
+      const select = document.querySelector(`[data-target-list-for-product="${prodId}"]`);
+      const listId = Number(select?.value || cachedLists[0]?.id);
+      if (!prod || !listId) return;
+
+      const res = await api(`/api/lists/${listId}/items`, {
+        method: 'POST',
+        body: {
+          name: prod.name,
+          price: prod.price,
+          quantity: prod.quantity || '1',
+          product_id: prod.id
+        }
+      });
+      const list = cachedLists.find(l => Number(l.id) === listId);
+      if (list && res.item) {
+        list.items.push(res.item);
+        recalcAndSortList(list, res.listTotals);
+        syncListCardDom(listId);
+      }
+      ctx.showStatus(`"${prod.name}" agregado a "${list?.name || 'la lista'}".`);
+    },
+    'quick-add-product-to-list': async (ctx, el) => {
+      const listId = Number(el.dataset.listId);
+      const select = document.querySelector(`[data-quick-product-select="${listId}"]`);
+      const prodId = Number(select?.value);
+      if (!prodId) {
+        ctx.showStatus('Elige un producto primero.', true);
+        return;
+      }
+      const prod = cachedProducts.find(p => Number(p.id) === prodId);
+      if (!prod) return;
+
+      const res = await api(`/api/lists/${listId}/items`, {
+        method: 'POST',
+        body: {
+          name: prod.name,
+          price: prod.price,
+          quantity: prod.quantity || '1',
+          product_id: prod.id
+        }
+      });
+      const list = cachedLists.find(l => Number(l.id) === listId);
+      if (list && res.item) {
+        list.items.push(res.item);
+        recalcAndSortList(list, res.listTotals);
+        syncListCardDom(listId);
+      }
+      ctx.showStatus(`"${prod.name}" agregado a la lista.`);
+    },
     'delete-list': async (ctx, el) => {
       const id = Number(el.dataset.id);
       await api(`/api/lists/${id}`, { method: 'DELETE' });
       cachedLists = cachedLists.filter(l => Number(l.id) !== id);
       document.querySelector(`[data-list-card="${id}"]`)?.remove();
       renderEmptyListsNotice();
+      renderProductsGrid();
       ctx.showStatus('Lista eliminada.');
     },
     'toggle-list-item': async (ctx, el) => {
@@ -259,6 +909,7 @@ export default {
           section.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
           section.querySelector('input[name="name"]')?.focus();
         }
+        renderProductsGrid();
         form?.reset();
         ctx.showStatus(`Lista "${newList.name}" creada.`);
       } finally {
@@ -320,6 +971,68 @@ export default {
         await ctx.refresh();
       }
       ctx.showStatus('Ítem actualizado.');
+    },
+    'form-product': async (ctx, data) => {
+      const submitBtn = document.getElementById('btn-save-product');
+      if (submitBtn) submitBtn.disabled = true;
+      try {
+        const mainFileInput = document.getElementById('prod-image-file');
+        const extraFilesInput = document.getElementById('prod-extra-files');
+
+        let imageUrl = data.existing_image_url || '';
+        if (mainFileInput?.files?.length) {
+          imageUrl = await fileToUploadedUrl(mainFileInput);
+        }
+
+        let extraImages = [];
+        try {
+          extraImages = JSON.parse(data.existing_extra_images || '[]');
+        } catch {
+          extraImages = [];
+        }
+        if (extraFilesInput?.files?.length) {
+          const uploadedExtra = await filesToUploadedMedia(extraFilesInput);
+          extraImages = [...extraImages, ...uploadedExtra.map(m => m.url)];
+        }
+
+        const payload = {
+          name: String(data.name || '').trim(),
+          description: String(data.description || '').trim(),
+          price: Number(data.price || 0),
+          quantity: String(data.quantity || '1').trim() || '1',
+          is_pack: Boolean(document.getElementById('prod-is-pack')?.checked),
+          category: String(data.category || 'General').trim() || 'General',
+          barcode: String(data.barcode || '').trim(),
+          image_url: imageUrl,
+          extra_images: extraImages,
+          visibility: data.visibility === 'public' ? 'public' : 'private',
+          ocr_raw_text: String(data.ocr_raw_text || '').trim()
+        };
+
+        const id = Number(data.id);
+        if (id) {
+          const res = await api(`/api/products/${id}`, { method: 'PUT', body: payload });
+          if (res.product) {
+            const idx = cachedProducts.findIndex(p => Number(p.id) === id);
+            if (idx > -1) cachedProducts[idx] = res.product;
+          }
+          ctx.showStatus(`Producto "${payload.name}" actualizado.`);
+        } else {
+          const res = await api('/api/products', { method: 'POST', body: payload });
+          if (res.product) {
+            cachedProducts.unshift(res.product);
+          }
+          ctx.showStatus(`Producto "${payload.name}" guardado.`);
+        }
+
+        const dialog = document.getElementById('dialog-product');
+        if (dialog?.open) dialog.close();
+        refreshCategoryFilterOptions();
+        renderProductsGrid();
+        syncAllListsQuickSelects();
+      } finally {
+        if (submitBtn) submitBtn.disabled = false;
+      }
     }
   }
 };

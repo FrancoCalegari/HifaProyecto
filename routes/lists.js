@@ -8,14 +8,8 @@ function computeListTotals(db, listId, coupleId) {
   };
 }
 
-async function syncVercelMutation(ctx) {
-  if (process.env.VERCEL === '1' && typeof ctx?.syncDbToCloud === 'function') {
-    await ctx.syncDbToCloud().catch(() => {});
-  }
-}
-
 module.exports = async function handle(c) {
-  const { req, apiPath, ctx, db, user, coupleId, send } = c;
+  const { req, apiPath, db, user, coupleId, send } = c;
 
   if (apiPath === '/api/lists' && req.method === 'GET') {
     const lists = db.prepare('SELECT * FROM lists WHERE couple_id = ? ORDER BY id ASC').all(coupleId);
@@ -39,7 +33,6 @@ module.exports = async function handle(c) {
     created.totalPrice = 0;
     created.checkedPrice = 0;
 
-    await syncVercelMutation(ctx);
     return send(201, { id: created.id, list: created });
   }
 
@@ -56,15 +49,15 @@ module.exports = async function handle(c) {
     const parsedPrice = Number(body.price);
     const price = Number.isFinite(parsedPrice) && parsedPrice >= 0 ? parsedPrice : 0;
     const quantity = String(body.quantity ?? '1').trim() || '1';
+    const productId = body.product_id ? Number(body.product_id) : null;
 
     const info = db
-      .prepare('INSERT INTO list_items (list_id, couple_id, name, price, quantity, created_by) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(listId, coupleId, name, price, quantity, user.id);
+      .prepare('INSERT INTO list_items (list_id, couple_id, name, price, quantity, created_by, product_id) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(listId, coupleId, name, price, quantity, user.id, productId);
 
     const item = db.prepare('SELECT * FROM list_items WHERE id = ?').get(Number(info.lastInsertRowid));
     const listTotals = computeListTotals(db, listId, coupleId);
 
-    await syncVercelMutation(ctx);
     return send(201, { id: item.id, item, listTotals });
   }
 
@@ -75,7 +68,6 @@ module.exports = async function handle(c) {
     const info = db.prepare('DELETE FROM lists WHERE id = ? AND couple_id = ?').run(id, coupleId);
     if (!info.changes) return send(404, { error: 'Lista no encontrada' });
 
-    await syncVercelMutation(ctx);
     return send(200, { ok: true, id });
   }
 
@@ -108,7 +100,6 @@ module.exports = async function handle(c) {
     const updated = db.prepare('SELECT * FROM list_items WHERE id = ?').get(id);
     const listTotals = computeListTotals(db, updated.list_id, coupleId);
 
-    await syncVercelMutation(ctx);
     return send(200, { ok: true, item: updated, listTotals });
   }
 
@@ -120,7 +111,6 @@ module.exports = async function handle(c) {
     db.prepare('DELETE FROM list_items WHERE id = ? AND couple_id = ?').run(id, coupleId);
     const listTotals = computeListTotals(db, existing.list_id, coupleId);
 
-    await syncVercelMutation(ctx);
     return send(200, { ok: true, id, listId: existing.list_id, listTotals });
   }
 

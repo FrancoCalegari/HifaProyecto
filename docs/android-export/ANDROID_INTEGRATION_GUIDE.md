@@ -146,6 +146,12 @@ class AuthInterceptor(private val tokenProvider: () -> String?) : Interceptor {
 | `DELETE` | `/api/v1/lists/:id` | Bearer | Eliminar lista |
 | `PUT` | `/api/v1/list-items/:id` | Bearer | Actualizar ítem o marcar comprado |
 | `DELETE` | `/api/v1/list-items/:id` | Bearer | Eliminar ítem |
+| `GET` | `/api/v1/products` | Bearer | Listar catálogo de productos (propios y públicos) |
+| `GET` | `/api/v1/products/lookup?barcode=...` | Bearer | Buscar producto por código de barras/SKU |
+| `POST` | `/api/v1/products` | Bearer | Crear producto (imagen, pack, categoría, SKU, público/privado) |
+| `PUT` | `/api/v1/products/:id` | Bearer | Editar producto o cambiar visibilidad público/privado |
+| `DELETE` | `/api/v1/products/:id` | Bearer | Eliminar producto propio |
+| `POST` | `/api/v1/products/ai-scan` | Bearer | Escaneo multi-foto con IA/OCR para autocompletar o mejorar descripción |
 
 ### calendarAndNotes
 | Método | Ruta | Auth | Descripción |
