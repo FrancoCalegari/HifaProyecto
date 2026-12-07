@@ -282,6 +282,10 @@ async function runEndpointAudit() {
       expect(it.status === 201 && it.data.item, 'POST /api/lists/:id/items failed');
       const p1 = await callApi(`/api/list-items/${it.data.id}`, 'PATCH', { checked: true }, t2);
       expect(p1.status === 200 && p1.data.listTotals.checkedPrice === 200, 'PATCH list-item failed');
+      const conv = await callApi(`/api/list-items/${it.data.id}/convert-to-product`, 'POST', {
+        name: 'Item A Convertido', price: 250, category: 'Almacén'
+      }, t1);
+      expect(conv.status === 201 && conv.data.item.product_id === conv.data.product.id, 'POST convert-to-product failed');
       const d1 = await callApi(`/api/list-items/${it.data.id}`, 'DELETE', null, t1);
       expect(d1.status === 200, 'DELETE list-item failed');
       const dl = await callApi(`/api/lists/${l.data.id}`, 'DELETE', null, t1);

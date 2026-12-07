@@ -156,6 +156,101 @@ module.exports = async function handle(c) {
     return send(200, { ok: true, id, listId: existing.list_id, listTotals });
   }
 
+  // Convertir ítem de texto plano en producto del catálogo y vincularlo
+  const convertMatch = apiPath.match(/^\/api\/list-items\/(\d+)\/convert-to-product$/);
+  if (convertMatch && req.method === 'POST') {
+    const id = Number(convertMatch[1]);
+    const existing = db.prepare('SELECT * FROM list_items WHERE id = ? AND couple_id = ?').get(id, coupleId);
+    if (!existing) return send(404, { error: 'Ítem no encontrado.' });
+    if (existing.product_id) {
+      return send(400, { error: 'Este ítem ya está relacionado con un producto.' });
+    }
+
+    const body = await c.body();
+    const name = body?.name !== undefined ? String(body.name).trim() : String(existing.name || '').trim();
+    if (!name) return send(400, { error: 'Nombre del producto requerido.' });
+
+    const parsedPrice = body?.price !== undefined ? Number(body.price) : Number(existing.price || 0);
+    const price = Number.isFinite(parsedPrice) && parsedPrice >= 0 ? Math.round(parsedPrice * 100) / 100 : 0;
+    const quantity =
+      body?.quantity !== undefined ? String(body.quantity ?? '1').trim() || '1' : String(existing.quantity || '1').trim() || '1';
+    const rawCat = body?.category !== undefined ? String(body.category || '').trim() : String(existing.category || '').trim();
+    const category = rawCat || 'General';
+    const itemCategory = rawCat === 'General' && !existing.category ? '' : rawCat;
+
+    const description = String(body?.description || '').trim();
+    const isPack =
+      body?.is_pack === true || body?.is_pack === 1 || body?.is_pack === '1' || body?.is_pack === 'on' ? 1 : 0;
+    const barcode = String(body?.barcode || '').trim();
+    const storeLocation = String(body?.store_location || '').trim();
+    const imageUrl = String(body?.image_url || '').trim();
+    const extraImages = (Array.isArray(body?.extra_images) ? body.extra_images : [])
+      .map(u => String(u || '').trim())
+      .filter(Boolean);
+    const visibility = body?.visibility === 'public' ? 'public' : 'private';
+    const ocrRaw = String(body?.ocr_raw_text || '').trim();
+
+    let newProductId = null;
+    db.exec('BEGIN');
+    try {
+      const pInfo = db
+        .prepare(`
+          INSERT INTO products (
+            couple_id, created_by, name, description, price, quantity, is_pack,
+            category, barcode, image_url, extra_images_json, visibility, ocr_raw_text, store_location
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `)
+        .run(
+          coupleId,
+          user.id,
+          name,
+          description,
+          price,
+          quantity,
+          isPack,
+          category,
+          barcode,
+          imageUrl,
+          JSON.stringify(extraImages),
+          visibility,
+          ocrRaw,
+          storeLocation
+        );
+      newProductId = Number(pInfo.lastInsertRowid);
+
+      db.prepare(
+        'UPDATE list_items SET product_id = ?, name = ?, price = ?, quantity = ?, category = ? WHERE id = ? AND couple_id = ?'
+      ).run(newProductId, name, price, quantity, itemCategory, id, coupleId);
+
+      db.exec('COMMIT');
+    } catch (err) {
+      try { db.exec('ROLLBACK'); } catch (_) {}
+      throw err;
+    }
+
+    const rawProd = db.prepare('SELECT * FROM products WHERE id = ?').get(newProductId);
+    const createdProduct = {
+      ...rawProd,
+      price: Number(rawProd.price || 0),
+      is_pack: Boolean(rawProd.is_pack),
+      extra_images: (() => {
+        try { return JSON.parse(rawProd.extra_images_json || '[]'); } catch { return []; }
+      })(),
+      visibility: rawProd.visibility === 'public' ? 'public' : 'private',
+      store_location: String(rawProd.store_location || '').trim(),
+      can_edit: true
+    };
+    const updatedItem = db.prepare(`${ITEM_WITH_PRODUCT_SELECT} WHERE li.id = ?`).get(id);
+    const listTotals = computeListTotals(db, existing.list_id, coupleId);
+
+    return send(201, {
+      ok: true,
+      product: createdProduct,
+      item: updatedItem,
+      listTotals
+    });
+  }
+
   // Previsualizar importación de lista creada en Google Keep (texto, Takeout JSON o PDF)
   if (apiPath === '/api/lists/import-keep/preview' && req.method === 'POST') {
     const body = await c.body();

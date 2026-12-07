@@ -146,6 +146,13 @@ function renderListItemRowHtml(item, listId) {
       </span>
     </label>
     <div style="display:flex; gap:0.35rem; align-items:center; flex-shrink:0;">
+      ${
+        !item.product_id
+          ? `<button type="button" class="btn btn-sm" data-action="convert-item-to-product" data-id="${item.id}" data-list-id="${listId}" title="Convertir a Producto en el catálogo">
+              <i class="fa-solid fa-box-open"></i>
+            </button>`
+          : ''
+      }
       <button type="button" class="btn btn-sm" data-action="edit-list-item" data-id="${item.id}" data-list-id="${listId}" aria-label="Editar ${escapeHtml(item.name)}">
         <i class="fa-solid fa-pen-to-square"></i>
       </button>
@@ -760,10 +767,14 @@ function renderGlobalEconomyView() {
   });
 }
 
-function fillProductModal(product = null, { preserveBarcode = false } = {}) {
-  const isEdit = Boolean(product && product.id);
+function fillProductModal(product = null, { preserveBarcode = false, convertFromItem = null } = {}) {
+  const isConvert = Boolean(convertFromItem && convertFromItem.id);
+  const isEdit = !isConvert && Boolean(product && product.id);
   const titleEl = document.getElementById('dialog-product-title');
   const idInput = document.getElementById('prod-id');
+  const convertInput = document.getElementById('prod-convert-item-id');
+  const convertNotice = document.getElementById('prod-convert-notice');
+  const saveBtn = document.getElementById('btn-save-product');
   const existingImgInput = document.getElementById('prod-existing-image-url');
   const existingExtraInput = document.getElementById('prod-existing-extra-images');
   const ocrInput = document.getElementById('prod-ocr-raw-text');
@@ -773,10 +784,19 @@ function fillProductModal(product = null, { preserveBarcode = false } = {}) {
   const scanStatusEl = document.getElementById('prod-scan-status');
 
   if (titleEl) {
-    titleEl.innerHTML = isEdit
-      ? '<i class="fa-solid fa-pen-to-square"></i> Editar Producto'
-      : '<i class="fa-solid fa-box-open"></i> Cargar Producto';
+    titleEl.innerHTML = isConvert
+      ? '<i class="fa-solid fa-box-open" style="color:var(--brand);"></i> Convertir Ítem a Producto'
+      : isEdit
+        ? '<i class="fa-solid fa-pen-to-square"></i> Editar Producto'
+        : '<i class="fa-solid fa-box-open"></i> Cargar Producto';
   }
+  if (saveBtn) {
+    saveBtn.innerHTML = isConvert
+      ? '<i class="fa-solid fa-file-export"></i> Exportar a Productos'
+      : '<i class="fa-solid fa-floppy-disk"></i> Guardar Producto';
+  }
+  if (convertInput) convertInput.value = isConvert ? String(convertFromItem.id) : '';
+  if (convertNotice) convertNotice.hidden = !isConvert;
   if (idInput) idInput.value = isEdit ? String(product.id) : '';
   if (existingImgInput) existingImgInput.value = product?.image_url || '';
   if (existingExtraInput) existingExtraInput.value = JSON.stringify(product?.extra_images || []);
@@ -784,18 +804,19 @@ function fillProductModal(product = null, { preserveBarcode = false } = {}) {
   if (fileInput) fileInput.value = '';
   if (extraFilesInput) extraFilesInput.value = '';
 
-  document.getElementById('prod-name').value = product?.name || '';
-  document.getElementById('prod-description').value = product?.description || '';
-  document.getElementById('prod-price').value = product?.price !== undefined ? product.price : '';
-  document.getElementById('prod-quantity').value = product?.quantity || '1';
-  document.getElementById('prod-is-pack').checked = Boolean(product?.is_pack);
-  document.getElementById('prod-category').value = product?.category || 'General';
+  const seedSource = isConvert ? convertFromItem : product;
+  document.getElementById('prod-name').value = seedSource?.name || '';
+  document.getElementById('prod-description').value = seedSource?.description || '';
+  document.getElementById('prod-price').value = seedSource?.price !== undefined ? seedSource.price : '';
+  document.getElementById('prod-quantity').value = seedSource?.quantity || '1';
+  document.getElementById('prod-is-pack').checked = Boolean(seedSource?.is_pack);
+  document.getElementById('prod-category').value = seedSource?.category || 'General';
   const storeInput = document.getElementById('prod-store-location');
-  if (storeInput) storeInput.value = product?.store_location || '';
+  if (storeInput) storeInput.value = seedSource?.store_location || '';
   if (!preserveBarcode) {
-    document.getElementById('prod-barcode').value = product?.barcode || '';
+    document.getElementById('prod-barcode').value = seedSource?.barcode || '';
   }
-  document.getElementById('prod-visibility').value = product?.visibility === 'public' ? 'public' : 'private';
+  document.getElementById('prod-visibility').value = seedSource?.visibility === 'public' ? 'public' : 'private';
 
   if (previewEl) {
     if (product?.image_url) {
@@ -1264,9 +1285,14 @@ Huevos. 3 maple"></textarea>
 
       <form id="form-product">
         <input type="hidden" id="prod-id" name="id">
+        <input type="hidden" id="prod-convert-item-id" name="convert_item_id">
         <input type="hidden" id="prod-existing-image-url" name="existing_image_url">
         <input type="hidden" id="prod-existing-extra-images" name="existing_extra_images">
         <input type="hidden" id="prod-ocr-raw-text" name="ocr_raw_text">
+
+        <div id="prod-convert-notice" class="stat-box" style="padding:0.55rem 0.75rem; margin-bottom:0.75rem; border-color:var(--brand);" hidden>
+          <small><i class="fa-solid fa-box-open" style="color:var(--brand);"></i> Estás convirtiendo un ítem de tu lista en producto. Edita o completa los datos que necesites y exporta al catálogo.</small>
+        </div>
 
         <div class="grid-2">
           <div class="field">
@@ -1796,7 +1822,15 @@ export default {
     'edit-product': (_ctx, el) => {
       const prod = cachedProducts.find(p => Number(p.id) === Number(el.dataset.id));
       if (!prod) return;
+      const detailDialog = document.getElementById('dialog-product-detail');
+      if (detailDialog?.open) detailDialog.close();
       fillProductModal(prod);
+      document.getElementById('dialog-product')?.showModal();
+    },
+    'convert-item-to-product': (_ctx, el) => {
+      const { item } = findListAndItem(el.dataset.id, el.dataset.listId);
+      if (!item) return;
+      fillProductModal(null, { convertFromItem: item });
       document.getElementById('dialog-product')?.showModal();
     },
     'close-product-dialog': () => {
@@ -2143,8 +2177,25 @@ export default {
           ocr_raw_text: String(data.ocr_raw_text || '').trim()
         };
 
+        const convertItemId = Number(data.convert_item_id);
         const id = Number(data.id);
-        if (id) {
+        if (convertItemId) {
+          const res = await api(`/api/list-items/${convertItemId}/convert-to-product`, {
+            method: 'POST',
+            body: payload
+          });
+          if (res.product) {
+            cachedProducts.unshift(res.product);
+          }
+          const { list } = findListAndItem(convertItemId, res.item?.list_id);
+          if (list && res.item) {
+            const idx = list.items.findIndex(i => Number(i.id) === convertItemId);
+            if (idx > -1) list.items[idx] = res.item;
+            recalcAndSortList(list, res.listTotals);
+            syncListCardDom(list.id);
+          }
+          ctx.showStatus(`"${payload.name}" exportado a Productos y vinculado en la lista.`);
+        } else if (id) {
           const res = await api(`/api/products/${id}`, { method: 'PUT', body: payload });
           if (res.product) {
             const idx = cachedProducts.findIndex(p => Number(p.id) === id);
@@ -2159,6 +2210,7 @@ export default {
           ctx.showStatus(`Producto "${payload.name}" guardado.`);
         }
 
+        globalEcoState.loaded = false;
         const dialog = document.getElementById('dialog-product');
         if (dialog?.open) dialog.close();
         refreshCategoryFilterOptions();

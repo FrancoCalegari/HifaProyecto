@@ -1317,6 +1317,38 @@ Jabón de manos`;
     assert.ok(ecoStoreFiltered.items.some(i => i.id === userCheaperTomato.id));
     assert.ok(ecoStoreFiltered.items.every(i => i.store_location.toLowerCase() === 'feria'));
 
+    // 28. Convertir ítem de texto plano en Producto del catálogo (con edición previa y vínculo automático)
+    const convRes = await req(`/api/list-items/${plainItemRes.id}/convert-to-product`, 'POST', {
+      name: 'Perejil Fresco Atado',
+      price: 650,
+      category: 'Frutas y verduras',
+      store_location: 'Verdulería Centro',
+      visibility: 'public'
+    }, u1.token);
+    assert.equal(convRes.ok, true);
+    assert.equal(convRes.product.name, 'Perejil Fresco Atado');
+    assert.equal(convRes.product.price, 650);
+    assert.equal(convRes.product.category, 'Frutas y verduras');
+    assert.equal(convRes.product.store_location, 'Verdulería Centro');
+    assert.equal(convRes.item.product_id, convRes.product.id);
+    assert.equal(convRes.item.product_name, 'Perejil Fresco Atado');
+    assert.equal(convRes.item.category, 'Frutas y verduras');
+
+    // No permitir reconvertir un ítem que ya tiene producto vinculado ni acceso ajeno
+    const doubleConv = await fetch(`${baseUrl}/api/list-items/${plainItemRes.id}/convert-to-product`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${u1.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Otro' })
+    });
+    assert.equal(doubleConv.status, 400);
+
+    const crossConv = await fetch(`${baseUrl}/api/list-items/${plainItemRes.id}/convert-to-product`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${demoLogin1.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Ajeno' })
+    });
+    assert.equal(crossConv.status, 404);
+
     console.log('✓ Todos los tests de Fase 1, Fase 2, Herramientas, Vercel Serverless, Backups y SpiderWebAPI pasaron correctamente.');
   } finally {
     server.close();
