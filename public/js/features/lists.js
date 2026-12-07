@@ -23,6 +23,10 @@ let globalEcoState = {
   limit: 50,
   data: null
 };
+let activeModalListId = null;
+let modalListSearch = '';
+let modalListStatusFilter = 'all'; // 'all' | 'pending' | 'checked'
+let modalListCategoryFilter = '';
 
 const DEFAULT_CATEGORIES = [
   'Frutas y verduras',
@@ -130,31 +134,71 @@ function recalcAndSortList(list, serverTotals = null) {
   }
 }
 
-function renderListCardInner(l) {
-  const items = l.items || [];
-  const quickProductOptions = cachedProducts
-    .map(p => `<option value="${p.id}">${escapeHtml(p.name)} (${escapeHtml(p.quantity)} · ${formatMoney(p.price)})</option>`)
-    .join('');
-
-  return `
-    <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem;">
-      <h3 style="margin:0;"><i class="fa-solid fa-list-ul"></i> ${escapeHtml(l.name)}</h3>
-      <button type="button" class="btn btn-sm btn-danger" data-action="delete-list" data-id="${l.id}"><i class="fa-solid fa-trash-can"></i> Eliminar Lista</button>
+function renderListItemRowHtml(item, listId) {
+  return `<li class="stat-box" data-item-row="${item.id}" style="padding:0.55rem 0.75rem; display:flex; justify-content:space-between; align-items:center; gap:0.5rem;">
+    <label style="display:flex; align-items:center; gap:0.6rem; cursor:pointer; font-weight:400; flex:1; min-width:0;">
+      <input type="checkbox" data-action="toggle-list-item" data-id="${item.id}" data-list-id="${listId}" ${item.checked ? 'checked' : ''}>
+      <span style="overflow-wrap:anywhere; ${item.checked ? 'text-decoration:line-through; opacity:0.6;' : ''}">
+        ${item.product_image_url ? `<img src="${escapeHtml(item.product_image_url)}" alt="" class="list-item-mini-thumb" loading="lazy">` : ''}
+        <strong>${escapeHtml(item.name)}</strong> (${escapeHtml(item.quantity)}) — ${formatMoney(item.price)}
+        ${item.product_id ? `<span class="badge badge-success list-item-prod-badge" title="Relacionado con producto: ${escapeHtml(item.product_name || item.name)}"><i class="fa-solid fa-link"></i> Producto</span>` : ''}
+        ${item.category ? `<span class="badge list-item-cat-badge">${escapeHtml(item.category)}</span>` : ''}
+      </span>
+    </label>
+    <div style="display:flex; gap:0.35rem; align-items:center; flex-shrink:0;">
+      <button type="button" class="btn btn-sm" data-action="edit-list-item" data-id="${item.id}" data-list-id="${listId}" aria-label="Editar ${escapeHtml(item.name)}">
+        <i class="fa-solid fa-pen-to-square"></i>
+      </button>
+      <button type="button" class="btn btn-sm btn-danger" data-action="delete-list-item" data-id="${item.id}" data-list-id="${listId}" aria-label="Eliminar ${escapeHtml(item.name)}">
+        <i class="fa-solid fa-xmark"></i>
+      </button>
     </div>
-    <p class="text-muted">Total estimado: <strong>${formatMoney(l.totalPrice)}</strong> · Comprado: <strong class="text-ok">${formatMoney(l.checkedPrice)}</strong></p>
+  </li>`;
+}
 
-    <form id="form-add-list-item-${l.id}" class="form-add-list-item list-item-form-grid" data-list-id="${l.id}" autocomplete="off">
+function renderListAddFormHtml(l, suffix = '') {
+  const formId = suffix ? `form-add-list-item-${l.id}-${suffix}` : `form-add-list-item-${l.id}`;
+  const popoverKey = suffix ? `${l.id}-${suffix}` : `${l.id}`;
+  return `
+    <form id="${formId}" class="form-add-list-item list-item-form-grid" data-list-id="${l.id}" data-popover-key="${popoverKey}" autocomplete="off">
       <div class="list-item-name-wrap">
         <input type="text" name="name" placeholder="Producto / ítem * (busca o escribe libre)" aria-label="Nombre del ítem" autocomplete="off" required>
         <input type="hidden" name="product_id" value="">
         <input type="hidden" name="category" value="">
-        <div class="list-item-linked-pill" data-linked-pill="${l.id}" hidden></div>
-        <div class="list-item-suggest-popover" data-suggest-popover="${l.id}" role="listbox" aria-label="Coincidencias de productos" hidden></div>
+        <div class="list-item-linked-pill" data-linked-pill="${popoverKey}" hidden></div>
+        <div class="list-item-suggest-popover" data-suggest-popover="${popoverKey}" role="listbox" aria-label="Coincidencias de productos" hidden></div>
       </div>
       <input type="number" name="price" step="0.01" min="0" placeholder="Precio" aria-label="Precio">
       <input type="text" name="quantity" value="1" placeholder="Cant." aria-label="Cantidad">
       <button type="submit" class="btn btn-primary" aria-label="Agregar ítem"><i class="fa-solid fa-plus"></i></button>
     </form>
+  `;
+}
+
+function renderListCardInner(l) {
+  const items = l.items || [];
+  const pendingCount = items.filter(i => !i.checked).length;
+  const recentFive = items
+    .slice()
+    .sort((a, b) => Number(b.id) - Number(a.id))
+    .slice(0, 5);
+  const quickProductOptions = cachedProducts
+    .map(p => `<option value="${p.id}">${escapeHtml(p.name)} (${escapeHtml(p.quantity)} · ${formatMoney(p.price)})</option>`)
+    .join('');
+
+  return `
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; flex-wrap:wrap;">
+      <h3 style="margin:0;"><i class="fa-solid fa-list-ul"></i> ${escapeHtml(l.name)}</h3>
+      <div style="display:flex; gap:0.35rem; align-items:center;">
+        <button type="button" class="btn btn-sm btn-primary" data-action="open-list-modal" data-id="${l.id}">
+          <i class="fa-solid fa-up-right-and-down-left-from-center"></i> Ver lista (${items.length})
+        </button>
+        <button type="button" class="btn btn-sm btn-danger" data-action="delete-list" data-id="${l.id}" aria-label="Eliminar Lista"><i class="fa-solid fa-trash-can"></i></button>
+      </div>
+    </div>
+    <p class="text-muted">Total: <strong>${formatMoney(l.totalPrice)}</strong> · Comprado: <strong class="text-ok">${formatMoney(l.checkedPrice)}</strong> · Pendientes: <strong>${pendingCount}</strong></p>
+
+    ${renderListAddFormHtml(l)}
 
     ${
       cachedProducts.length > 0
@@ -174,32 +218,122 @@ function renderListCardInner(l) {
       items.length === 0
         ? '<p class="text-muted">Lista vacía.</p>'
         : `<ul style="list-style:none; padding:0; margin:0; display:flex; flex-direction:column; gap:0.45rem;">
-            ${items
-              .map(
-                item => `<li class="stat-box" data-item-row="${item.id}" style="padding:0.6rem 0.8rem; display:flex; justify-content:space-between; align-items:center; gap:0.5rem;">
-                  <label style="display:flex; align-items:center; gap:0.6rem; cursor:pointer; font-weight:400; flex:1; min-width:0;">
-                    <input type="checkbox" data-action="toggle-list-item" data-id="${item.id}" data-list-id="${l.id}" ${item.checked ? 'checked' : ''}>
-                    <span style="overflow-wrap:anywhere; ${item.checked ? 'text-decoration:line-through; opacity:0.6;' : ''}">
-                      ${item.product_image_url ? `<img src="${escapeHtml(item.product_image_url)}" alt="" class="list-item-mini-thumb" loading="lazy">` : ''}
-                      <strong>${escapeHtml(item.name)}</strong> (${escapeHtml(item.quantity)}) — ${formatMoney(item.price)}
-                      ${item.product_id ? `<span class="badge badge-success list-item-prod-badge" title="Relacionado con producto: ${escapeHtml(item.product_name || item.name)}"><i class="fa-solid fa-link"></i> Producto</span>` : ''}
-                      ${item.category ? `<span class="badge list-item-cat-badge">${escapeHtml(item.category)}</span>` : ''}
-                    </span>
-                  </label>
-                  <div style="display:flex; gap:0.35rem; align-items:center; flex-shrink:0;">
-                    <button type="button" class="btn btn-sm" data-action="edit-list-item" data-id="${item.id}" data-list-id="${l.id}" aria-label="Editar ${escapeHtml(item.name)}">
-                      <i class="fa-solid fa-pen-to-square"></i>
-                    </button>
-                    <button type="button" class="btn btn-sm btn-danger" data-action="delete-list-item" data-id="${item.id}" data-list-id="${l.id}" aria-label="Eliminar ${escapeHtml(item.name)}">
-                      <i class="fa-solid fa-xmark"></i>
-                    </button>
-                  </div>
-                </li>`
-              )
-              .join('')}
-          </ul>`
+            ${recentFive.map(item => renderListItemRowHtml(item, l.id)).join('')}
+          </ul>
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-top:0.65rem; padding-top:0.55rem; border-top:1px solid var(--border);">
+            <small class="text-muted">
+              ${items.length > 5 ? `Mostrando los últimos 5 de ${items.length} ítems` : `${items.length} ítem(s) en total`}
+            </small>
+            <button type="button" class="btn btn-sm" data-action="open-list-modal" data-id="${l.id}">
+              <i class="fa-solid fa-list-check"></i> Ver / Administrar lista completa
+            </button>
+          </div>`
     }
   `;
+}
+
+function renderFullListModalContent(listId) {
+  const modalBody = document.getElementById('dialog-view-list-body');
+  const modalTitle = document.getElementById('dialog-view-list-title');
+  const l = cachedLists.find(x => Number(x.id) === Number(listId));
+  if (!modalBody || !l) return;
+
+  const allItems = l.items || [];
+  const pendingCount = allItems.filter(i => !i.checked).length;
+  const categories = Array.from(new Set(allItems.map(i => String(i.category || '').trim()).filter(Boolean))).sort((a, b) => a.localeCompare(b));
+  const q = normalizeSearchStr(modalListSearch);
+  const catFilter = normalizeSearchStr(modalListCategoryFilter);
+
+  const visibleItems = allItems.filter(item => {
+    if (modalListStatusFilter === 'pending' && item.checked) return false;
+    if (modalListStatusFilter === 'checked' && !item.checked) return false;
+    if (catFilter && normalizeSearchStr(item.category || '') !== catFilter) return false;
+    if (q) {
+      const hay = normalizeSearchStr(`${item.name} ${item.category || ''} ${item.product_name || ''}`);
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  if (modalTitle) {
+    modalTitle.innerHTML = `<i class="fa-solid fa-list-check" style="color:var(--brand);"></i> ${escapeHtml(l.name)}`;
+  }
+
+  const quickProductOptions = cachedProducts
+    .map(p => `<option value="${p.id}">${escapeHtml(p.name)} (${escapeHtml(p.quantity)} · ${formatMoney(p.price)})</option>`)
+    .join('');
+
+  modalBody.innerHTML = `
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.75rem;">
+      <p class="text-muted" style="margin:0;">
+        Total: <strong>${formatMoney(l.totalPrice)}</strong> · Comprado: <strong class="text-ok">${formatMoney(l.checkedPrice)}</strong> · ${pendingCount} pendiente(s) de ${allItems.length}
+      </p>
+      <button type="button" class="btn btn-sm btn-danger" data-action="delete-list" data-id="${l.id}">
+        <i class="fa-solid fa-trash-can"></i> Eliminar Lista
+      </button>
+    </div>
+
+    ${renderListAddFormHtml(l, 'modal')}
+
+    ${
+      cachedProducts.length > 0
+        ? `<div class="list-quick-product-bar">
+            <select data-quick-product-select="${l.id}" aria-label="Elegir producto guardado">
+              <option value="">+ Agregar desde Productos...</option>
+              ${quickProductOptions}
+            </select>
+            <button type="button" class="btn btn-sm" data-action="quick-add-product-to-list" data-list-id="${l.id}">
+              <i class="fa-solid fa-basket-shopping"></i> Sumar
+            </button>
+          </div>`
+        : ''
+    }
+
+    <div class="list-modal-filters">
+      <input type="search" id="modal-list-search-input" value="${escapeHtml(modalListSearch)}" placeholder="Buscar dentro de esta lista..." style="margin:0; flex:1; min-width:170px;">
+      <select id="modal-list-status-select" style="margin:0;">
+        <option value="all" ${modalListStatusFilter === 'all' ? 'selected' : ''}>Todos (${allItems.length})</option>
+        <option value="pending" ${modalListStatusFilter === 'pending' ? 'selected' : ''}>Pendientes (${pendingCount})</option>
+        <option value="checked" ${modalListStatusFilter === 'checked' ? 'selected' : ''}>Comprados (${allItems.length - pendingCount})</option>
+      </select>
+      ${
+        categories.length > 0
+          ? `<select id="modal-list-cat-select" style="margin:0;">
+              <option value="">Todas las secciones</option>
+              ${categories.map(c => `<option value="${escapeHtml(c)}" ${c === modalListCategoryFilter ? 'selected' : ''}>${escapeHtml(c)}</option>`).join('')}
+            </select>`
+          : ''
+      }
+    </div>
+
+    <div class="list-modal-items-scroll">
+      ${
+        visibleItems.length === 0
+          ? '<p class="text-muted" style="margin:0.5rem 0;">No hay ítems que coincidan con el filtro.</p>'
+          : `<ul style="list-style:none; padding:0; margin:0; display:flex; flex-direction:column; gap:0.45rem;">
+              ${visibleItems.map(item => renderListItemRowHtml(item, l.id)).join('')}
+            </ul>`
+      }
+    </div>
+  `;
+
+  document.getElementById('modal-list-search-input')?.addEventListener('input', e => {
+    modalListSearch = e.target.value || '';
+    renderFullListModalContent(listId);
+    const nextInput = document.getElementById('modal-list-search-input');
+    if (nextInput) {
+      nextInput.focus();
+      nextInput.setSelectionRange(nextInput.value.length, nextInput.value.length);
+    }
+  });
+  document.getElementById('modal-list-status-select')?.addEventListener('change', e => {
+    modalListStatusFilter = e.target.value || 'all';
+    renderFullListModalContent(listId);
+  });
+  document.getElementById('modal-list-cat-select')?.addEventListener('change', e => {
+    modalListCategoryFilter = e.target.value || '';
+    renderFullListModalContent(listId);
+  });
 }
 
 function renderEmptyListsNotice() {
@@ -217,6 +351,10 @@ function syncListCardDom(listId, { focusInput = false } = {}) {
   card.innerHTML = renderListCardInner(list);
   if (focusInput) {
     card.querySelector('input[name="name"]')?.focus();
+  }
+  const viewModal = document.getElementById('dialog-view-list');
+  if (viewModal?.open && Number(activeModalListId) === Number(listId)) {
+    renderFullListModalContent(listId);
   }
 }
 
@@ -289,7 +427,11 @@ function renderProductCard(p) {
             <span class="badge">${escapeHtml(p.category || 'General')}</span>
             ${p.store_location ? `<span class="badge"><i class="fa-solid fa-location-dot" aria-hidden="true"></i> ${escapeHtml(p.store_location)}</span>` : ''}
           </div>
-          <h3 class="product-title">${escapeHtml(p.name)}</h3>
+          <h3 class="product-title">
+            <button type="button" class="product-title-btn" data-action="open-product-detail" data-id="${p.id}">
+              ${escapeHtml(p.name)}
+            </button>
+          </h3>
           <div class="product-price-qty">
             <strong class="product-price">${formatMoney(p.price)}</strong>
             <span class="text-muted">· Cant: ${escapeHtml(p.quantity || '1')}</span>
@@ -967,6 +1109,24 @@ async function renderListsTab(container, ctx) {
       <div id="global-economy-content"></div>
     </div>
 
+    <!-- Diálogo nativo: Ver / Administrar Lista Completa -->
+    <dialog id="dialog-view-list" class="list-full-dialog" aria-labelledby="dialog-view-list-title">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; margin-bottom:0.75rem;">
+        <h2 id="dialog-view-list-title" style="margin:0;"><i class="fa-solid fa-list-check"></i> Lista de Compras</h2>
+        <button type="button" class="btn btn-sm" data-action="close-list-modal" aria-label="Cerrar"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <div id="dialog-view-list-body"></div>
+    </dialog>
+
+    <!-- Diálogo nativo: Detalle de Producto -->
+    <dialog id="dialog-product-detail" aria-labelledby="dialog-product-detail-title">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; margin-bottom:0.75rem;">
+        <h2 id="dialog-product-detail-title" style="margin:0;"><i class="fa-solid fa-box-open"></i> Detalle del Producto</h2>
+        <button type="button" class="btn btn-sm" data-action="close-product-detail" aria-label="Cerrar"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <div id="dialog-product-detail-body"></div>
+    </dialog>
+
     <!-- Diálogo nativo: Editar Ítem de Lista -->
     <dialog id="dialog-edit-item" aria-labelledby="dialog-edit-item-title">
       <h2 id="dialog-edit-item-title"><i class="fa-solid fa-pen-to-square"></i> Editar Ítem de la Lista</h2>
@@ -1248,8 +1408,9 @@ Huevos. 3 maple"></textarea>
 
   const renderSuggestPopoverForForm = form => {
     const listId = form?.dataset?.listId;
+    const popoverKey = form?.dataset?.popoverKey || listId;
     const nameInput = form?.querySelector('input[name="name"]');
-    const popover = form?.querySelector(`[data-suggest-popover="${listId}"]`);
+    const popover = form?.querySelector(`[data-suggest-popover="${popoverKey}"]`);
     if (!popover || !nameInput) return;
 
     const query = nameInput.value || '';
@@ -1279,14 +1440,14 @@ Huevos. 3 maple"></textarea>
   };
 
   const applyProductSelectionToForm = (form, prod) => {
-    const listId = form?.dataset?.listId;
+    const popoverKey = form?.dataset?.popoverKey || form?.dataset?.listId;
     const nameInput = form?.querySelector('input[name="name"]');
     const priceInput = form?.querySelector('input[name="price"]');
     const qtyInput = form?.querySelector('input[name="quantity"]');
     const pidInput = form?.querySelector('input[name="product_id"]');
     const catInput = form?.querySelector('input[name="category"]');
-    const pill = form?.querySelector(`[data-linked-pill="${listId}"]`);
-    const popover = form?.querySelector(`[data-suggest-popover="${listId}"]`);
+    const pill = form?.querySelector(`[data-linked-pill="${popoverKey}"]`);
+    const popover = form?.querySelector(`[data-suggest-popover="${popoverKey}"]`);
 
     if (nameInput) {
       nameInput.value = prod.name;
@@ -1297,18 +1458,18 @@ Huevos. 3 maple"></textarea>
     if (pidInput) pidInput.value = String(prod.id);
     if (catInput) catInput.value = prod.category && prod.category !== 'General' ? prod.category : '';
     if (pill) {
-      pill.innerHTML = `<i class="fa-solid fa-link"></i> Producto vinculado <button type="button" class="list-unlink-mini" data-unlink-form="${listId}" aria-label="Desvincular producto">×</button>`;
+      pill.innerHTML = `<i class="fa-solid fa-link"></i> Producto vinculado <button type="button" class="list-unlink-mini" data-unlink-form="${popoverKey}" aria-label="Desvincular producto">×</button>`;
       pill.hidden = false;
     }
     if (popover) popover.hidden = true;
   };
 
   const clearLinkedProductInForm = form => {
-    const listId = form?.dataset?.listId;
+    const popoverKey = form?.dataset?.popoverKey || form?.dataset?.listId;
     const nameInput = form?.querySelector('input[name="name"]');
     const pidInput = form?.querySelector('input[name="product_id"]');
     const catInput = form?.querySelector('input[name="category"]');
-    const pill = form?.querySelector(`[data-linked-pill="${listId}"]`);
+    const pill = form?.querySelector(`[data-linked-pill="${popoverKey}"]`);
     if (nameInput) delete nameInput.dataset.linkedProdName;
     if (pidInput) pidInput.value = '';
     if (catInput) catInput.value = '';
@@ -1318,8 +1479,7 @@ Huevos. 3 maple"></textarea>
     }
   };
 
-  const listsGrid = document.getElementById('lists-grid');
-  listsGrid?.addEventListener('input', e => {
+  container.addEventListener('input', e => {
     const nameInput = e.target.closest('.form-add-list-item input[name="name"]');
     if (!nameInput) return;
     const form = nameInput.closest('.form-add-list-item');
@@ -1330,7 +1490,7 @@ Huevos. 3 maple"></textarea>
     renderSuggestPopoverForForm(form);
   });
 
-  listsGrid?.addEventListener('keydown', e => {
+  container.addEventListener('keydown', e => {
     const nameInput = e.target.closest('.form-add-list-item input[name="name"]');
     if (!nameInput) return;
     const form = nameInput.closest('.form-add-list-item');
@@ -1353,7 +1513,7 @@ Huevos. 3 maple"></textarea>
     }
   });
 
-  listsGrid?.addEventListener('mousedown', e => {
+  container.addEventListener('mousedown', e => {
     const pickBtn = e.target.closest('[data-suggest-pick]');
     if (!pickBtn) return;
     e.preventDefault();
@@ -1363,7 +1523,7 @@ Huevos. 3 maple"></textarea>
     if (form && prod) applyProductSelectionToForm(form, prod);
   });
 
-  listsGrid?.addEventListener('click', e => {
+  container.addEventListener('click', e => {
     const unlinkBtn = e.target.closest('[data-unlink-form]');
     if (!unlinkBtn) return;
     const form = unlinkBtn.closest('.form-add-list-item');
@@ -1513,6 +1673,66 @@ export default {
     'eco-next-page': () => {
       globalEcoState.offset += globalEcoState.limit;
       loadGlobalEconomyView();
+    },
+    'open-list-modal': (_ctx, el) => {
+      const id = Number(el.dataset.id);
+      if (!id) return;
+      activeModalListId = id;
+      modalListSearch = '';
+      modalListStatusFilter = 'all';
+      modalListCategoryFilter = '';
+      renderFullListModalContent(id);
+      const dialog = document.getElementById('dialog-view-list');
+      if (dialog && !dialog.open) dialog.showModal();
+    },
+    'close-list-modal': () => {
+      activeModalListId = null;
+      const dialog = document.getElementById('dialog-view-list');
+      if (dialog?.open) dialog.close();
+    },
+    'open-product-detail': (_ctx, el) => {
+      const pid = Number(el.dataset.id);
+      const prod =
+        cachedProducts.find(p => Number(p.id) === pid) ||
+        globalEcoState.data?.items?.find(p => Number(p.id) === pid);
+      const body = document.getElementById('dialog-product-detail-body');
+      const title = document.getElementById('dialog-product-detail-title');
+      const dialog = document.getElementById('dialog-product-detail');
+      if (!prod || !body || !dialog) return;
+      if (title) title.innerHTML = `<i class="fa-solid fa-box-open" style="color:var(--brand);"></i> ${escapeHtml(prod.name)}`;
+      const extraGallery = Array.isArray(prod.extra_images) ? prod.extra_images : [];
+      body.innerHTML = `
+        <div style="display:flex; gap:1rem; flex-wrap:wrap; align-items:flex-start; margin-bottom:0.85rem;">
+          ${prod.image_url ? `<img src="${escapeHtml(prod.image_url)}" alt="${escapeHtml(prod.name)}" class="product-detail-main-img">` : ''}
+          <div style="flex:1; min-width:200px;">
+            <div class="product-badges" style="margin-bottom:0.5rem;">
+              <span class="badge ${prod.visibility === 'public' ? 'badge-success' : ''}">${prod.visibility === 'public' ? 'Público' : 'Privado'}</span>
+              <span class="badge">${escapeHtml(prod.category || 'General')}</span>
+              ${prod.is_pack ? '<span class="badge">Pack</span>' : ''}
+              ${prod.store_location ? `<span class="badge"><i class="fa-solid fa-location-dot"></i> ${escapeHtml(prod.store_location)}</span>` : ''}
+            </div>
+            <p style="margin:0.25rem 0; font-size:1.25rem;"><strong style="color:var(--brand);">${formatMoney(prod.price)}</strong> · Cant: ${escapeHtml(prod.quantity || '1')}</p>
+            ${prod.barcode ? `<p class="text-muted" style="margin:0.25rem 0;">Código/SKU: <code>${escapeHtml(prod.barcode)}</code></p>` : ''}
+            ${prod.description ? `<p style="margin:0.5rem 0 0 0;">${escapeHtml(prod.description)}</p>` : '<p class="text-muted" style="margin:0.5rem 0 0 0;">Sin descripción adicional.</p>'}
+          </div>
+        </div>
+        ${
+          extraGallery.length > 0
+            ? `<div style="display:flex; gap:0.5rem; flex-wrap:wrap; margin-bottom:0.85rem;">
+                ${extraGallery.map(u => `<img src="${escapeHtml(u)}" alt="" class="adm-extra-thumb">`).join('')}
+              </div>`
+            : ''
+        }
+        <div style="display:flex; justify-content:flex-end; gap:0.5rem;">
+          ${prod.can_edit ? `<button type="button" class="btn btn-sm" data-action="edit-product" data-id="${prod.id}"><i class="fa-solid fa-pen-to-square"></i> Editar</button>` : ''}
+          <button type="button" class="btn btn-sm btn-primary" data-action="close-product-detail">Cerrar</button>
+        </div>
+      `;
+      dialog.showModal();
+    },
+    'close-product-detail': () => {
+      const dialog = document.getElementById('dialog-product-detail');
+      if (dialog?.open) dialog.close();
     },
     'open-import-keep': () => {
       syncKeepTargetControls();
@@ -1708,6 +1928,11 @@ export default {
       await api(`/api/lists/${id}`, { method: 'DELETE' });
       cachedLists = cachedLists.filter(l => Number(l.id) !== id);
       document.querySelector(`[data-list-card="${id}"]`)?.remove();
+      const viewModal = document.getElementById('dialog-view-list');
+      if (viewModal?.open && Number(activeModalListId) === id) {
+        activeModalListId = null;
+        viewModal.close();
+      }
       renderEmptyListsNotice();
       renderProductsGrid();
       ctx.showStatus('Lista eliminada.');
