@@ -27,6 +27,30 @@ let activeModalListId = null;
 let modalListSearch = '';
 let modalListStatusFilter = 'all'; // 'all' | 'pending' | 'checked'
 let modalListCategoryFilter = '';
+let listsAbortController = null;
+
+function bindDirectFormSubmit(formId, ctx, formKey, signal) {
+  const form = document.getElementById(formId);
+  if (!form) return;
+  form.addEventListener(
+    'submit',
+    async e => {
+      e.preventDefault();
+      e.stopPropagation();
+      const handler = listsFeature.forms?.[formKey];
+      if (!handler) return;
+      const fd = new FormData(form);
+      const data = Object.fromEntries(fd.entries());
+      try {
+        await handler(ctx, data, form);
+      } catch (err) {
+        console.error(`Error al procesar ${formId}:`, err);
+        ctx.showStatus(err.message, true);
+      }
+    },
+    { signal }
+  );
+}
 
 const DEFAULT_CATEGORIES = [
   'Frutas y verduras',
@@ -244,6 +268,7 @@ function renderFullListModalContent(listId) {
   const modalTitle = document.getElementById('dialog-view-list-title');
   const l = cachedLists.find(x => Number(x.id) === Number(listId));
   if (!modalBody || !l) return;
+  const prevScrollTop = modalBody.querySelector('.list-modal-items-scroll')?.scrollTop || 0;
 
   const allItems = l.items || [];
   const pendingCount = allItems.filter(i => !i.checked).length;
@@ -341,6 +366,11 @@ function renderFullListModalContent(listId) {
     modalListCategoryFilter = e.target.value || '';
     renderFullListModalContent(listId);
   });
+
+  const nextScrollEl = modalBody.querySelector('.list-modal-items-scroll');
+  if (nextScrollEl && prevScrollTop > 0) {
+    nextScrollEl.scrollTop = prevScrollTop;
+  }
 }
 
 function renderEmptyListsNotice() {
@@ -1026,6 +1056,12 @@ async function runKeepPreview(ctx) {
 }
 
 async function renderListsTab(container, ctx) {
+  if (listsAbortController) {
+    listsAbortController.abort();
+  }
+  listsAbortController = new AbortController();
+  const { signal } = listsAbortController;
+
   const [listsRes, productsRes] = await Promise.all([api('/api/lists'), api('/api/products')]);
   cachedLists = (listsRes.lists || []).map(l => {
     const copy = { ...l, items: [...(l.items || [])] };
@@ -1154,6 +1190,7 @@ async function renderListsTab(container, ctx) {
       <p class="text-muted">Modifica el nombre, precio estimado o cantidad del producto.</p>
       <form id="form-edit-list-item">
         <input type="hidden" id="edit-item-id" name="id">
+        <input type="hidden" id="edit-item-list-id" name="list_id">
         <div class="field">
           <label for="edit-item-name">Nombre del producto / ítem *</label>
           <input type="text" id="edit-item-name" name="name" required>
@@ -1181,7 +1218,7 @@ async function renderListsTab(container, ctx) {
         </div>
         <div style="display:flex; justify-content:flex-end; gap:0.5rem; margin-top:1rem;">
           <button type="button" class="btn" data-action="close-edit-item-dialog" id="btn-close-edit-item">Cancelar</button>
-          <button type="submit" class="btn btn-primary">Guardar Cambios</button>
+          <button type="submit" id="btn-save-edit-item" class="btn btn-primary">Guardar Cambios</button>
         </div>
       </form>
     </dialog>
@@ -1402,6 +1439,10 @@ Huevos. 3 maple"></textarea>
     document.getElementById('dialog-edit-item')?.close();
   });
 
+  bindDirectFormSubmit('form-edit-list-item', ctx, 'form-edit-list-item', signal);
+  bindDirectFormSubmit('form-product', ctx, 'form-product', signal);
+  bindDirectFormSubmit('form-new-list', ctx, 'form-new-list', signal);
+
   document.getElementById('prod-search-input')?.addEventListener('input', e => {
     productFilterText = e.target.value || '';
     renderProductsGrid();
@@ -1514,7 +1555,7 @@ Huevos. 3 maple"></textarea>
       clearLinkedProductInForm(form);
     }
     renderSuggestPopoverForForm(form);
-  });
+  }, { signal });
 
   container.addEventListener('keydown', e => {
     const nameInput = e.target.closest('.form-add-list-item input[name="name"]');
@@ -1537,7 +1578,7 @@ Huevos. 3 maple"></textarea>
     } else if (e.key === 'Escape') {
       popover.hidden = true;
     }
-  });
+  }, { signal });
 
   container.addEventListener('mousedown', e => {
     const pickBtn = e.target.closest('[data-suggest-pick]');
@@ -1547,20 +1588,20 @@ Huevos. 3 maple"></textarea>
     const form = pickBtn.closest('.form-add-list-item');
     const prod = cachedProducts.find(p => Number(p.id) === prodId);
     if (form && prod) applyProductSelectionToForm(form, prod);
-  });
+  }, { signal });
 
   container.addEventListener('click', e => {
     const unlinkBtn = e.target.closest('[data-unlink-form]');
     if (!unlinkBtn) return;
     const form = unlinkBtn.closest('.form-add-list-item');
     if (form) clearLinkedProductInForm(form);
-  });
+  }, { signal });
 
   document.addEventListener('click', e => {
     if (!e.target.closest('.list-item-name-wrap')) {
       hideAllSuggestPopovers();
     }
-  });
+  }, { signal });
 
   document.getElementById('prod-barcode')?.addEventListener('keydown', e => {
     if (e.key === 'Enter') {
@@ -1671,9 +1712,15 @@ Huevos. 3 maple"></textarea>
   });
 }
 
-export default {
+const listsFeature = {
   id: 'lists',
   render: renderListsTab,
+  unmount: () => {
+    if (listsAbortController) {
+      listsAbortController.abort();
+      listsAbortController = null;
+    }
+  },
   actions: {
     'switch-lists-tab': (_ctx, el) => {
       setSubTab(el.dataset.tabMode);
@@ -2004,11 +2051,13 @@ export default {
       }
     },
     'edit-list-item': (_ctx, el) => {
-      const { item } = findListAndItem(el.dataset.id, el.dataset.listId);
+      const { list, item } = findListAndItem(el.dataset.id, el.dataset.listId);
       if (!item) return;
       const dialog = document.getElementById('dialog-edit-item');
       if (!dialog) return;
       document.getElementById('edit-item-id').value = item.id || '';
+      const listIdEl = document.getElementById('edit-item-list-id');
+      if (listIdEl) listIdEl.value = list?.id || el.dataset.listId || item.list_id || '';
       document.getElementById('edit-item-name').value = item.name || '';
       document.getElementById('edit-item-price').value = item.price !== undefined ? item.price : 0;
       document.getElementById('edit-item-qty').value = item.quantity || '1';
@@ -2112,32 +2161,63 @@ export default {
         if (submitBtn) submitBtn.disabled = false;
       }
     },
-    'form-edit-list-item': async (ctx, data) => {
+    'form-edit-list-item': async (ctx, data, form) => {
       const id = Number(data.id);
+      if (!id) return;
       const dialog = document.getElementById('dialog-edit-item');
-      const res = await api(`/api/list-items/${id}`, {
-        method: 'PUT',
-        body: {
-          name: data.name,
-          price: Number(data.price || 0),
-          quantity: data.quantity,
-          category: data.category || '',
-          product_id: data.product_id ? Number(data.product_id) : null
+      const submitBtn = form?.querySelector('button[type="submit"]') || document.getElementById('btn-save-edit-item');
+      if (submitBtn) submitBtn.disabled = true;
+      try {
+        const cleanName = String(data.name || '').trim();
+        const cleanPrice = Number(data.price || 0);
+        const cleanQty = String(data.quantity ?? '1').trim() || '1';
+        const cleanCategory = String(data.category || '').trim();
+        const cleanProductId = data.product_id ? Number(data.product_id) : null;
+
+        const res = await api(`/api/list-items/${id}`, {
+          method: 'PUT',
+          body: {
+            name: cleanName,
+            price: cleanPrice,
+            quantity: cleanQty,
+            category: cleanCategory,
+            product_id: cleanProductId
+          }
+        });
+        if (dialog && typeof dialog.close === 'function') {
+          try { dialog.close(); } catch (_) {}
         }
-      });
-      if (dialog && typeof dialog.close === 'function') {
-        try { dialog.close(); } catch (_) {}
+        const listIdHint = res.item?.list_id ?? data.list_id;
+        const { list, item } = findListAndItem(id, listIdHint);
+        if (list) {
+          const idx = list.items.findIndex(i => Number(i.id) === id);
+          if (idx > -1) {
+            list.items[idx] = res.item || {
+              ...item,
+              name: cleanName,
+              price: cleanPrice,
+              quantity: cleanQty,
+              category: cleanCategory,
+              product_id: cleanProductId
+            };
+          } else if (res.item) {
+            list.items.push(res.item);
+          }
+          recalcAndSortList(list, res.listTotals);
+          syncListCardDom(list.id);
+        } else {
+          const listsRes = await api('/api/lists');
+          cachedLists = (listsRes.lists || []).map(l => {
+            const copy = { ...l, items: [...(l.items || [])] };
+            recalcAndSortList(copy);
+            return copy;
+          });
+          syncAllListsQuickSelects();
+        }
+        ctx.showStatus('Ítem actualizado.');
+      } finally {
+        if (submitBtn) submitBtn.disabled = false;
       }
-      const { list } = findListAndItem(id, res.item?.list_id);
-      if (list && res.item) {
-        const idx = list.items.findIndex(i => Number(i.id) === id);
-        if (idx > -1) list.items[idx] = res.item;
-        recalcAndSortList(list, res.listTotals);
-        syncListCardDom(list.id);
-      } else {
-        await ctx.refresh();
-      }
-      ctx.showStatus('Ítem actualizado.');
     },
     'form-product': async (ctx, data) => {
       const submitBtn = document.getElementById('btn-save-product');
@@ -2222,3 +2302,5 @@ export default {
     }
   }
 };
+
+export default listsFeature;
