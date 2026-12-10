@@ -1440,7 +1440,7 @@ Huevos. 3 maple"></textarea>
         <button type="button" class="btn btn-sm" data-action="close-receipt-scanner" aria-label="Cerrar"><i class="fa-solid fa-xmark"></i></button>
       </div>
       <p class="text-muted" style="margin-top:0;">
-        Sube o fotografía 1 o varias partes del ticket de arriba hacia abajo (si es muy largo). Detecta comercio, precios unitarios (ej. <code>2x1299.00x UN</code>) y coincidencias con tu catálogo.
+        Sube o fotografía 1 o varias partes del ticket de arriba hacia abajo (si es muy largo). Detecta comercio (Tadicor, Vea/Cencosud, etc.), precios unitarios/por kg y descuentos, además de coincidencias con tu catálogo.
       </p>
 
       <div class="stat-box" style="margin-bottom:0.85rem;">
@@ -1478,11 +1478,15 @@ Huevos. 3 maple"></textarea>
         <details style="margin-top:0.65rem;">
           <summary style="cursor:pointer; font-size:0.86rem;" class="text-muted">O pegar texto OCR manualmente (respaldo sin API de IA)</summary>
           <div class="field" style="margin:0.5rem 0 0 0;">
-            <textarea id="receipt-raw-text" rows="4" placeholder="Ejemplo Tadicor:
+            <textarea id="receipt-raw-text" rows="4" placeholder="Ejemplo Tadicor o Vea (Cencosud):
 TADICOR LAS HERAS
 2120978 BUD.PA.CH.CCH160 2598.00
 PAMELA 2x1299.00x UN
-3420063 LACTAL VENEZX600 3190.00"></textarea>
+
+VEA 26 PALMARES OPEN MALL
+Lechuga Repollada S/E 1 Kg (10.50)
+0,814x1,490.00 / 91201 1,212.86
+ANSES -121.28"></textarea>
           </div>
         </details>
 
@@ -2021,6 +2025,10 @@ function renderReceiptPreviewBody() {
       const idx = item.index;
       const cats = Array.from(new Set([...DEFAULT_CATEGORIES, item.category || 'General'])).filter(Boolean);
       const match = item.matchedProduct;
+      if (item.baseUnitPrice === undefined) item.baseUnitPrice = Number(item.unitPrice || 0);
+      const hasDiscount = Number(item.discountAmount || 0) > 0;
+      const showQtyBreakdown = item.unitMeasure === 'kg' || Math.abs(Number(item.receiptUnits || 1) - 1) > 0.001;
+      const qtyUnitText = item.unitMeasure === 'kg' ? `${item.receiptUnits} kg` : `${item.receiptUnits}`;
       const matchBadge =
         item.matchStatus === 'new'
           ? '<span class="badge badge-success">Nuevo</span>'
@@ -2046,7 +2054,15 @@ function renderReceiptPreviewBody() {
             <div class="receipt-row-meta">
               <div class="receipt-row-badges">
                 ${matchBadge}
-                ${item.receiptUnits > 1 ? `<span class="badge">Ticket: ${item.receiptUnits} × ${formatMoney(item.unitPrice)} = ${formatMoney(item.lineTotal)}</span>` : ''}
+                ${showQtyBreakdown ? `<span class="badge">Ticket: ${qtyUnitText} × ${formatMoney(item.baseUnitPrice)} = ${formatMoney(item.lineTotal)}</span>` : ''}
+                ${
+                  hasDiscount
+                    ? `<span class="badge badge-warn">Dto ${escapeHtml(item.discountLabel || 'Promo')}: -${formatMoney(item.discountAmount)} · Neto u.: ${formatMoney(item.discountedUnitPrice)}</span>
+                       <button type="button" class="btn btn-sm" data-action="toggle-receipt-item-discount" data-idx="${idx}">
+                         ${item.usingDiscountPrice ? 'Usar precio lista' : 'Usar c/dto'}
+                       </button>`
+                    : ''
+                }
                 ${item.duplicateInReceipt ? '<span class="badge">Consolidado en ticket</span>' : ''}
                 ${item.rawName && item.rawName !== item.name ? `<small class="text-muted">Ticket: <code>${escapeHtml(item.rawName)}</code>${item.brand ? ` (${escapeHtml(item.brand)})` : ''}</small>` : ''}
               </div>
@@ -2363,6 +2379,17 @@ const listsFeature = {
     },
     'filter-receipt-preview': (_ctx, el) => {
       receiptPreviewFilter = el.dataset.filter || 'all';
+      renderReceiptPreviewBody();
+    },
+    'toggle-receipt-item-discount': (_ctx, el) => {
+      const idx = Number(el.dataset.idx);
+      const item = receiptScanPreview?.items?.[idx];
+      if (!item || Number(item.discountAmount || 0) <= 0) return;
+      if (item.baseUnitPrice === undefined) item.baseUnitPrice = Number(item.unitPrice || 0);
+      item.usingDiscountPrice = !item.usingDiscountPrice;
+      item.unitPrice = item.usingDiscountPrice
+        ? Number(item.discountedUnitPrice ?? item.unitPrice ?? 0)
+        : Number(item.baseUnitPrice ?? item.unitPrice ?? 0);
       renderReceiptPreviewBody();
     },
     'toggle-all-receipt-items': (_ctx, el) => {

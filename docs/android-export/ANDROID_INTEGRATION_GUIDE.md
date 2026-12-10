@@ -321,7 +321,61 @@ data class CommitReceiptRequest(
 )
 ```
 
-### 6.3 Flujo de pantalla recomendado (Jetpack Compose / XML)
+### 6.3 Soporte Cencosud (Vea / Jumbo / Disco): ítems pesables y descuentos por ítem
+Los tickets de **Cencosud** presentan variaciones respecto de Tadicor que la API normaliza automáticamente:
+- **Ítems pesables (`unitMeasure = "kg"`)**: `receiptUnits` puede ser decimal (`0.814`), `quantity` queda en `"1 kg"` y `unitPrice` refleja el **precio de góndola por kilo** (`1490.0`).
+- **Descuentos asociados debajo del ítem** (ej. `ANSES -121.28`, `2do al 80% BONOBON -1,192.00`): se adjuntan en `discountAmount`, `discountLabel`, `netLineTotal` y `discountedUnitPrice` sin generar ítems falsos desde el pie del ticket (`SUBTOTAL`, `DESCUENTOS`, `IVA Contenido`, `CENCOSUD MASTERCARD`).
+
+Ejemplo de ítems devueltos sobre un ticket real de **Vea 26 Palmares Open Mall**:
+
+```json
+{
+  "store": {
+    "name": "Vea 26 Palmares Open Mall",
+    "date": "2026-12-10",
+    "time": "13:25",
+    "subtotal": 16457.64,
+    "totalDiscounts": 2539.76,
+    "total": 13917.88
+  },
+  "items": [
+    {
+      "index": 0,
+      "sku": "91201",
+      "rawName": "Lechuga Repollada S/E 1 Kg (10.50)",
+      "name": "Lechuga Repollada",
+      "quantity": "1 kg",
+      "unitMeasure": "kg",
+      "receiptUnits": 0.814,
+      "unitPrice": 1490.0,
+      "lineTotal": 1212.86,
+      "discountAmount": 121.28,
+      "discountLabel": "ANSES",
+      "netLineTotal": 1091.58,
+      "discountedUnitPrice": 1341.01,
+      "category": "Frutas y verduras"
+    },
+    {
+      "index": 1,
+      "sku": "7790040143654",
+      "rawName": "Alfajor COFLER BLOCK X40g PAQ 40 gr. (21.00)",
+      "name": "Alfajor Cofler Block X40g Paq 40 gr.",
+      "quantity": "40g",
+      "unitMeasure": "un",
+      "receiptUnits": 2,
+      "unitPrice": 1490.0,
+      "lineTotal": 2980.0,
+      "discountAmount": 1192.0,
+      "discountLabel": "2do al 80% BONOBON",
+      "netLineTotal": 1788.0,
+      "discountedUnitPrice": 894.0,
+      "category": "Panadería / Snacks"
+    }
+  ]
+}
+```
+
+### 6.4 Flujo de pantalla recomendado (Jetpack Compose / XML)
 1. **Pantalla de Captura**: tira horizontal de miniaturas ordenadas (`Foto 1`, `Foto 2`, ...) + botón cámara + selector galería múltiple + campo opcional `Comercio / Lugar` + CTA **`Analizar ticket`**.
-2. **Pantalla de Revisión (`LazyColumn`)**: encabezado editable con `storeLocation` (`Tadicor Las Heras`) y visibilidad (`Privado` / `Público`), lista de tarjetas editables con nombre, **`unitPrice`** (mostrando chip informativo `Ticket: 2 × $1.299 = $2.598` cuando `receiptUnits > 1`), presentación (`quantity`), categoría y badge de cruce (`Nuevo` vs `Ya existe: $X -> $Y` con selector `Crear nuevo` / `Actualizar precio` / `Omitir`).
+2. **Pantalla de Revisión (`LazyColumn`)**: encabezado editable con `storeLocation` (`Tadicor Las Heras`, `Vea 26 Palmares Open Mall`) y visibilidad (`Privado` / `Público`), lista de tarjetas editables con nombre, **`unitPrice`** (mostrando chip informativo `Ticket: 0.814 kg × $1.490 = $1.212,86` o `Ticket: 2 × $1.299 = $2.598` y, si corresponde, badge de descuento con opción rápida de usar `unitPrice` vs `discountedUnitPrice`), presentación (`quantity`), categoría y badge de cruce (`Nuevo` vs `Ya existe: $X -> $Y` con selector `Crear nuevo` / `Actualizar precio` / `Omitir`).
 3. **Confirmación**: al recibir `201 Created`, actualizar la cache local de productos (`products`) con la lista `products` retornada y mostrar resumen de creados/actualizados sin reiniciar la pantalla.

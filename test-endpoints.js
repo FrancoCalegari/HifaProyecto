@@ -369,6 +369,18 @@ async function runEndpointAudit() {
         await callApi(`/api/products/${receiptCommit.data.products[0].id}`, 'DELETE', null, t1);
       }
 
+      const veaPrev = await callApi('/api/products/scan-receipt', 'POST', {
+        rawText: 'VEA 26 PALMARES OPEN\nMALL\nLechuga Repollada S/E 1 Kg (10.50)\n0,814x1,490.00 / 91201 1,212.86\nANSES -121.28\nTOTAL 1,091.58'
+      }, t1);
+      expect(
+        veaPrev.status === 200 &&
+          veaPrev.data.store?.name === 'Vea 26 Palmares Open Mall' &&
+          veaPrev.data.items.length === 1 &&
+          veaPrev.data.items[0].unitPrice === 1490 &&
+          veaPrev.data.items[0].discountAmount === 121.28,
+        'POST /api/products/scan-receipt Cencosud Vea failed'
+      );
+
       const delProd = await callApi(`/api/products/${pPriv.data.id}`, 'DELETE', null, t1);
       expect(delProd.status === 200, 'DELETE /api/products/:id failed');
     });

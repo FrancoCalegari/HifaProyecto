@@ -1537,6 +1537,148 @@ Jabón de manos`;
     const u1CheckIntact = await req('/api/products', 'GET', null, u1.token);
     assert.equal(u1CheckIntact.products.find(p => p.id === existingBeer.product.id).price, 3190);
 
+    // ==================== TESTS: TICKET CENCOSUD VEA (PESABLES + DESCUENTOS + PIE FISCAL) ====================
+    const veaSample = [
+      'VEA 26 PALMARES OPEN',
+      'MALL',
+      'CENCOSUD S.A.',
+      'CUIT: 30590360763 - IIBB - CM: 30590360763',
+      'DOM.COM: Ruta Panamericana 2675',
+      'Mendoza Mendoza',
+      'DOM.LEGAL: SUIPACHA 1111 PISO 18 CABA',
+      'INICIO ACTIVIDAD: 16/09/1980',
+      'IVA RESPONSABLE INSCRIPTO',
+      '10/12/2026 13:25:32   NRO.COMP: 13671-00066383',
+      'NRO.TIENDA: 192      NRO.CAJA: 62',
+      'NRO.TICKET: 38       CAJERO: 99019262',
+      'COND.VENTA: CONTADO',
+      'FACTURA B',
+      'Consumidor Final',
+      'Lechuga Repollada S/E 1 Kg (10.50)',
+      '0,814x1,490.00 / 91201                        1,212.86',
+      'ANSES                                          -121.28',
+      'Tomate Redondo S/E 1 Kg (10.50)',
+      '1,136x3,290.00 / 49517                        3,737.44',
+      'ANSES                                          -373.75',
+      'carne molida especial de novillo S/E 1 (10.50)',
+      '0,656x12,999.00 / 99139                       8,527.34',
+      'ANSES                                          -852.73',
+      'Alfajor COFLER BLOCK X40g PAQ 40 gr. (21.00)',
+      '2x1,490.00 / 7790040143654                    2,980.00',
+      '2do al 80% BONOBON                           -1,192.00',
+      'SUBTOTAL SIN DESCUENTOS                      16,457.64',
+      'DESCUENTOS',
+      'ANSES                                        -1,347.76',
+      '2do al 80% BONOBON                           -1,192.00',
+      'TOTAL DESCUENTOS                             -2,539.76',
+      'TOTAL                                        13,917.88',
+      'REGIMEN DE TRANSPARENCIA FISCAL AL CONSUMIDOR',
+      'IVA Contenido                                 1,462.92',
+      'OTROS IMPUESTOS NACIONALES INDIRECTOS',
+      'Imp.Internos importados                           0.00',
+      'CENCOSUD MASTERCARD                          13,917.88',
+      'FIRSTDATA COMPRA Modo:ONLINE',
+      'Comprobante digital'
+    ].join('\n');
+
+    const parsedVea = receiptScanner.parseReceiptTextFallback(veaSample);
+    assert.equal(parsedVea.store.name, 'Vea 26 Palmares Open Mall');
+    assert.equal(parsedVea.store.date, '2026-12-10');
+    assert.equal(parsedVea.store.time, '13:25');
+    assert.equal(parsedVea.store.subtotal, 16457.64);
+    assert.equal(parsedVea.store.totalDiscounts, 2539.76);
+    assert.equal(parsedVea.store.total, 13917.88);
+    assert.equal(parsedVea.items.length, 4);
+
+    assert.equal(parsedVea.items[0].sku, '91201');
+    assert.equal(parsedVea.items[0].name, 'Lechuga Repollada');
+    assert.equal(parsedVea.items[0].unitMeasure, 'kg');
+    assert.equal(parsedVea.items[0].quantity, '1 kg');
+    assert.equal(parsedVea.items[0].receiptUnits, 0.814);
+    assert.equal(parsedVea.items[0].unitPrice, 1490);
+    assert.equal(parsedVea.items[0].lineTotal, 1212.86);
+    assert.equal(parsedVea.items[0].discountAmount, 121.28);
+    assert.equal(parsedVea.items[0].discountLabel, 'ANSES');
+    assert.equal(parsedVea.items[0].category, 'Frutas y verduras');
+
+    assert.equal(parsedVea.items[1].sku, '49517');
+    assert.equal(parsedVea.items[1].receiptUnits, 1.136);
+    assert.equal(parsedVea.items[1].unitPrice, 3290);
+    assert.equal(parsedVea.items[1].discountAmount, 373.75);
+    assert.equal(parsedVea.items[1].category, 'Frutas y verduras');
+
+    assert.equal(parsedVea.items[2].sku, '99139');
+    assert.equal(parsedVea.items[2].receiptUnits, 0.656);
+    assert.equal(parsedVea.items[2].unitPrice, 12999);
+    assert.equal(parsedVea.items[2].discountAmount, 852.73);
+    assert.equal(parsedVea.items[2].quantity, '1 kg');
+    assert.equal(parsedVea.items[2].category, 'Carnicería');
+
+    assert.equal(parsedVea.items[3].sku, '7790040143654');
+    assert.equal(parsedVea.items[3].unitMeasure, 'un');
+    assert.equal(parsedVea.items[3].receiptUnits, 2);
+    assert.equal(parsedVea.items[3].unitPrice, 1490);
+    assert.equal(parsedVea.items[3].lineTotal, 2980);
+    assert.equal(parsedVea.items[3].discountAmount, 1192);
+    assert.equal(parsedVea.items[3].discountLabel, '2do al 80% BONOBON');
+    assert.equal(parsedVea.items[3].discountedUnitPrice, 894);
+    assert.equal(parsedVea.items[3].quantity, '40g');
+    assert.equal(parsedVea.items[3].category, 'Panadería / Snacks');
+
+    // Costura multi-foto Cencosud: título al final de foto 1 y detalle+descuento al inicio de foto 2
+    const veaP1 = receiptScanner.parseReceiptTextFallback(
+      [
+        'VEA 26 PALMARES OPEN',
+        'MALL',
+        'Lechuga Repollada S/E 1 Kg (10.50)',
+        '0,814x1,490.00 / 91201                        1,212.86',
+        'ANSES                                          -121.28',
+        'Alfajor COFLER BLOCK X40g PAQ 40 gr. (21.00)'
+      ].join('\n')
+    );
+    const veaP2 = receiptScanner.parseReceiptTextFallback(
+      [
+        '2x1,490.00 / 7790040143654                    2,980.00',
+        '2do al 80% BONOBON                           -1,192.00',
+        'TOTAL                                        13,917.88'
+      ].join('\n')
+    );
+    const mergedVeaSeam = receiptScanner.mergeMultiPhotoReceiptPages([
+      { ...veaP1, photoIndex: 0 },
+      { ...veaP2, photoIndex: 1 }
+    ]);
+    assert.equal(mergedVeaSeam.items.length, 2);
+    assert.equal(mergedVeaSeam.items[1].sku, '7790040143654');
+    assert.equal(mergedVeaSeam.items[1].unitPrice, 1490);
+    assert.equal(mergedVeaSeam.items[1].discountAmount, 1192);
+    assert.equal(mergedVeaSeam.items[1].discountedUnitPrice, 894);
+
+    // Flujo completo API Vea: preview -> commit -> re-scan detectando EAN 7790040143654 existente
+    const veaScanRes = await req('/api/v1/products/scan-receipt', 'POST', { rawText: veaSample }, u1.token);
+    assert.equal(veaScanRes.store.name, 'Vea 26 Palmares Open Mall');
+    assert.equal(veaScanRes.items.length, 4);
+    const coflerPreview = veaScanRes.items.find(i => i.sku === '7790040143654');
+    assert.equal(coflerPreview.matchStatus, 'new');
+    assert.equal(coflerPreview.discountAmount, 1192);
+
+    const veaCommitRes = await req(
+      '/api/v1/products/scan-receipt/commit',
+      'POST',
+      {
+        storeLocation: veaScanRes.store.name,
+        defaultVisibility: 'private',
+        items: [coflerPreview]
+      },
+      u1.token
+    );
+    assert.equal(veaCommitRes.createdCount, 1);
+    assert.equal(veaCommitRes.products[0].store_location, 'Vea 26 Palmares Open Mall');
+    assert.equal(veaCommitRes.products[0].barcode, '7790040143654');
+
+    const veaRescanRes = await req('/api/v1/products/scan-receipt', 'POST', { rawText: veaSample }, u1.token);
+    const coflerMatched = veaRescanRes.items.find(i => i.sku === '7790040143654');
+    assert.equal(coflerMatched.matchStatus, 'existing_same');
+
     console.log('✓ Todos los tests de Fase 1, Fase 2, Herramientas, Vercel Serverless, Backups y SpiderWebAPI pasaron correctamente.');
   } finally {
     server.close();
