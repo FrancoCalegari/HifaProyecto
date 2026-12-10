@@ -154,6 +154,8 @@ class AuthInterceptor(private val tokenProvider: () -> String?) : Interceptor {
 | `PUT` | `/api/v1/products/:id` | Bearer | Editar producto o cambiar visibilidad público/privado |
 | `DELETE` | `/api/v1/products/:id` | Bearer | Eliminar producto propio |
 | `POST` | `/api/v1/products/ai-scan` | Bearer | Escaneo multi-foto con IA/OCR para autocompletar o mejorar descripción |
+| `POST` | `/api/v1/products/scan-receipt` | Bearer | Escanear ticket (1 o varias fotos o texto OCR) y previsualizar productos y precios unitarios |
+| `POST` | `/api/v1/products/scan-receipt/commit` | Bearer | Confirmar y guardar masivamente productos/precios extraídos de un ticket |
 
 ### calendarAndNotes
 | Método | Ruta | Auth | Descripción |
@@ -211,3 +213,115 @@ class AuthInterceptor(private val tokenProvider: () -> String?) : Interceptor {
 | `POST` | `/api/v1/cycle/log` | Bearer | Registrar síntomas o inicio/fin de período |
 | `DELETE` | `/api/v1/cycle/log/:id` | Bearer | Eliminar registro de ciclo |
 | `PUT` | `/api/v1/cycle/settings` | Bearer | Configurar duración y preferencias de ciclo |
+
+---
+
+## 6. Escaneo Multi-Foto de Tickets (Productos) en Android
+
+Para tickets largos (ej. mayoristas/supermercados como **Tadicor**), la API permite capturar **1 o varias fotos consecutivas** en orden de arriba hacia abajo, deduplicar líneas repetidas entre tramos, distinguir **precio unitario** vs **subtotal** (ej. `2x1299.00x UN`), cruzar contra el catálogo existente y guardar en lote en `products`.
+
+### 6.1 Captura y preprocesado en el dispositivo
+1. **Captura ordenada (CameraX / `TakePicture` / Photo Picker múltiple)**:
+   - Mantener una cola local `List<ReceiptPhotoDraft>` con vista previa, botones de reordenamiento y `"Agregar otra parte del ticket"`.
+   - Indicar al usuario capturar tramos de arriba hacia abajo dejando ~**10–15% de solapamiento** entre fotos consecutivas (el backend fusiona los bordes automáticamente).
+2. **EXIF + Compresión obligatoria antes de serializar**:
+   - Leer `ExifInterface.TAG_ORIENTATION` y rotar el `Bitmap` para asegurar texto vertical legible.
+   - Redimensionar el lado mayor a máximo `1800 px` y comprimir a JPEG (`quality = 82–85`) o WebP para apuntar a **350–550 KB** por foto.
+3. **Límite de payload (Local vs Vercel Serverless)**:
+   - El servidor Node local acepta hasta `15 MB`, pero en despliegues sobre **Vercel Serverless** el límite HTTP es ~`4.5 MB`.
+   - Para máxima compatibilidad, enviar **3–4 fotos comprimidas por request** (~`3.4 MB` máx. en Base64) a `/api/v1/products/scan-receipt`. Si el ticket tiene más fotos (hasta 8), dividir en lotes y unificar resultados por SKU/nombre.
+4. **Respaldo offline opcional con Google ML Kit Text Recognition**:
+   - Si no hay API Key de Gemini configurada en el servidor o falla la red de IA, el cliente Android puede ejecutar `TextRecognition.getClient(...)` localmente y enviar ese texto en `rawText` al mismo endpoint `POST /api/v1/products/scan-receipt`.
+
+### 6.2 Contratos JSON y DTOs Kotlin de referencia
+
+#### Paso 1 — Previsualización: `POST /api/v1/products/scan-receipt`
+
+```kotlin
+data class ReceiptImagePayload(
+    val filename: String,
+    val mimeType: String = "image/jpeg",
+    val dataUrl: String // "data:image/jpeg;base64,..."
+)
+
+data class ScanReceiptRequest(
+    val images: List<ReceiptImagePayload> = emptyList(),
+    val storeHint: String = "",
+    val rawText: String = "" // Opcional: texto ML Kit si no se usa visión
+)
+```
+
+Ejemplo de respuesta (`200 OK`) basada en ticket real de **Tadicor Las Heras**:
+
+```json
+{
+  "ok": true,
+  "provider": "gemini-vision-receipt",
+  "imagesReceived": 2,
+  "store": {
+    "name": "Tadicor Las Heras",
+    "address": "Manuel Saez s/n esq Acc.Norte, Las Heras",
+    "cuit": "30-69847147-2",
+    "date": "2026-12-06",
+    "time": "13:22",
+    "total": 51925.0
+  },
+  "items": [
+    {
+      "index": 0,
+      "sku": "2120978",
+      "rawName": "BUD.PA.CH.CCH160",
+      "name": "Budín Chips Chocolate Pamela",
+      "brand": "PAMELA",
+      "quantity": "160g",
+      "isPack": false,
+      "receiptUnits": 2,
+      "unitPrice": 1299.0,
+      "lineTotal": 2598.0,
+      "category": "Panadería / Snacks",
+      "photoIndex": 0,
+      "matchStatus": "new",
+      "matchedProduct": null,
+      "commitAction": "create",
+      "included": true
+    }
+  ],
+  "summary": {
+    "totalItems": 1,
+    "newCount": 1,
+    "priceDiffCount": 0,
+    "samePriceCount": 0,
+    "estimatedTicketTotal": 2598.0
+  }
+}
+```
+
+#### Paso 2 — Guardado masivo: `POST /api/v1/products/scan-receipt/commit`
+
+```kotlin
+data class CommitReceiptItemDto(
+    val included: Boolean = true,
+    val commitAction: String, // "create" | "update_price" | "skip"
+    val matchedProductId: Long? = null,
+    val name: String,
+    val brand: String = "",
+    val unitPrice: Double,
+    val quantity: String = "1",
+    val isPack: Boolean = false,
+    val category: String = "General",
+    val sku: String = "",
+    val rawName: String = "",
+    val storeLocation: String = ""
+)
+
+data class CommitReceiptRequest(
+    val storeLocation: String,
+    val defaultVisibility: String = "private", // "private" | "public"
+    val items: List<CommitReceiptItemDto>
+)
+```
+
+### 6.3 Flujo de pantalla recomendado (Jetpack Compose / XML)
+1. **Pantalla de Captura**: tira horizontal de miniaturas ordenadas (`Foto 1`, `Foto 2`, ...) + botón cámara + selector galería múltiple + campo opcional `Comercio / Lugar` + CTA **`Analizar ticket`**.
+2. **Pantalla de Revisión (`LazyColumn`)**: encabezado editable con `storeLocation` (`Tadicor Las Heras`) y visibilidad (`Privado` / `Público`), lista de tarjetas editables con nombre, **`unitPrice`** (mostrando chip informativo `Ticket: 2 × $1.299 = $2.598` cuando `receiptUnits > 1`), presentación (`quantity`), categoría y badge de cruce (`Nuevo` vs `Ya existe: $X -> $Y` con selector `Crear nuevo` / `Actualizar precio` / `Omitir`).
+3. **Confirmación**: al recibir `201 Created`, actualizar la cache local de productos (`products`) con la lista `products` retornada y mostrar resumen de creados/actualizados sin reiniciar la pantalla.

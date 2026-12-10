@@ -568,6 +568,10 @@ function initDb(customDataDir) {
     return ai.analyzeProductWithAi(getConfig(), payload);
   }
 
+  async function analyzeReceiptWithAi(payload = {}) {
+    return ai.analyzeReceiptWithAi(getConfig(), payload);
+  }
+
   const ctx = {
     db,
     dataDir,
@@ -581,6 +585,7 @@ function initDb(customDataDir) {
     listSpiderAiModels,
     testAiConfig,
     analyzeProductWithAi,
+    analyzeReceiptWithAi,
     syncDbToCloud: () => syncDbToCloud(ctx),
     scheduleDbSync: (delay) => scheduleDbSync(ctx, delay),
     getLastSyncTime

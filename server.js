@@ -13,7 +13,8 @@ const READ_ONLY_MUTATION_ROUTES = new Set([
   '/api/admin/ai/models',
   '/api/admin/ai/test',
   '/api/admin/cloud-sync',
-  '/api/spiderweb/test'
+  '/api/spiderweb/test',
+  '/api/products/scan-receipt'
 ]);
 
 // Rutas públicas (sin autenticación), en orden.

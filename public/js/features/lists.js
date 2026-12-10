@@ -28,6 +28,9 @@ let modalListSearch = '';
 let modalListStatusFilter = 'all'; // 'all' | 'pending' | 'checked'
 let modalListCategoryFilter = '';
 let listsAbortController = null;
+let receiptPhotosQueue = [];
+let receiptScanPreview = null;
+let receiptPreviewFilter = 'all'; // 'all' | 'new' | 'diff'
 
 function bindDirectFormSubmit(formId, ctx, formKey, signal) {
   const form = document.getElementById(formId);
@@ -1124,6 +1127,9 @@ async function renderListsTab(container, ctx) {
           </div>
           <div style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap;">
             <span id="products-count-badge" class="badge">${cachedProducts.length} productos</span>
+            <button type="button" class="btn" data-action="open-receipt-scanner">
+              <i class="fa-solid fa-receipt"></i> Escanear Ticket
+            </button>
             <button type="button" class="btn btn-primary" data-action="open-new-product">
               <i class="fa-solid fa-plus"></i> Nuevo Producto
             </button>
@@ -1426,6 +1432,99 @@ Huevos. 3 maple"></textarea>
         </div>
       </form>
     </dialog>
+
+    <!-- Diálogo nativo: Escanear Ticket Multi-foto -->
+    <dialog id="dialog-scan-receipt" class="receipt-scan-dialog" aria-labelledby="dialog-scan-receipt-title">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; margin-bottom:0.65rem;">
+        <h2 id="dialog-scan-receipt-title" style="margin:0;"><i class="fa-solid fa-receipt" style="color:var(--brand);"></i> Escanear Ticket de Compra</h2>
+        <button type="button" class="btn btn-sm" data-action="close-receipt-scanner" aria-label="Cerrar"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <p class="text-muted" style="margin-top:0;">
+        Sube o fotografía 1 o varias partes del ticket de arriba hacia abajo (si es muy largo). Detecta comercio, precios unitarios (ej. <code>2x1299.00x UN</code>) y coincidencias con tu catálogo.
+      </p>
+
+      <div class="stat-box" style="margin-bottom:0.85rem;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.6rem;">
+          <div style="display:flex; gap:0.45rem; flex-wrap:wrap; align-items:center;">
+            <input type="file" id="receipt-files-input" accept="image/*" multiple hidden>
+            <input type="file" id="receipt-camera-input" accept="image/*" capture="environment" hidden>
+            <button type="button" class="btn btn-sm btn-primary" data-action="trigger-receipt-files">
+              <i class="fa-solid fa-images"></i> Elegir foto(s)
+            </button>
+            <button type="button" class="btn btn-sm" data-action="trigger-receipt-camera">
+              <i class="fa-solid fa-camera"></i> Tomar foto
+            </button>
+            <button type="button" class="btn btn-sm" data-action="clear-receipt-photos" id="btn-clear-receipt-photos">
+              <i class="fa-solid fa-trash-can"></i> Limpiar cola
+            </button>
+          </div>
+          <span id="receipt-photos-count" class="badge">0 / 8 fotos</span>
+        </div>
+
+        <div id="receipt-photo-queue" class="receipt-photo-queue"></div>
+
+        <div class="grid-2" style="margin-top:0.65rem; align-items:end;">
+          <div class="field" style="margin:0;">
+            <label for="receipt-store-hint">Comercio / Lugar (opcional)</label>
+            <input type="text" id="receipt-store-hint" placeholder="Ej: Tadicor Las Heras (se detecta del ticket si es visible)">
+          </div>
+          <div style="display:flex; gap:0.5rem; justify-content:flex-end; align-items:center;">
+            <button type="button" id="btn-analyze-receipt" class="btn btn-primary" data-action="analyze-receipt">
+              <i class="fa-solid fa-wand-magic-sparkles"></i> Analizar Ticket
+            </button>
+          </div>
+        </div>
+
+        <details style="margin-top:0.65rem;">
+          <summary style="cursor:pointer; font-size:0.86rem;" class="text-muted">O pegar texto OCR manualmente (respaldo sin API de IA)</summary>
+          <div class="field" style="margin:0.5rem 0 0 0;">
+            <textarea id="receipt-raw-text" rows="4" placeholder="Ejemplo Tadicor:
+TADICOR LAS HERAS
+2120978 BUD.PA.CH.CCH160 2598.00
+PAMELA 2x1299.00x UN
+3420063 LACTAL VENEZX600 3190.00"></textarea>
+          </div>
+        </details>
+
+        <p id="receipt-scan-status" class="text-muted" style="margin:0.5rem 0 0 0;" hidden></p>
+      </div>
+
+      <div id="receipt-preview-section" hidden style="border-top:1px solid var(--border); padding-top:0.85rem;">
+        <div class="grid-2" style="margin-bottom:0.65rem;">
+          <div class="field" style="margin:0;">
+            <label for="receipt-commit-store">Lugar donde conseguir (para todos los ítems)</label>
+            <input type="text" id="receipt-commit-store" placeholder="Ej: Tadicor Las Heras">
+          </div>
+          <div class="field" style="margin:0;">
+            <label for="receipt-commit-visibility">Visibilidad de nuevos productos</label>
+            <select id="receipt-commit-visibility">
+              <option value="private">Privados (solo nuestra pareja)</option>
+              <option value="public">Públicos (catálogo global)</option>
+            </select>
+          </div>
+        </div>
+
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.55rem;">
+          <div id="receipt-preview-stats" style="display:flex; flex-wrap:wrap; gap:0.35rem;"></div>
+          <div style="display:flex; flex-wrap:wrap; gap:0.35rem;">
+            <button type="button" class="btn btn-sm btn-primary" data-action="filter-receipt-preview" data-filter="all">Todos</button>
+            <button type="button" class="btn btn-sm" data-action="filter-receipt-preview" data-filter="new">Solo nuevos</button>
+            <button type="button" class="btn btn-sm" data-action="filter-receipt-preview" data-filter="diff">Precio distinto</button>
+            <button type="button" class="btn btn-sm" data-action="toggle-all-receipt-items" data-include="1">Marcar visibles</button>
+            <button type="button" class="btn btn-sm" data-action="toggle-all-receipt-items" data-include="0">Desmarcar todos</button>
+          </div>
+        </div>
+
+        <div id="receipt-preview-body" class="receipt-preview-scroll"></div>
+      </div>
+
+      <div style="display:flex; justify-content:flex-end; gap:0.5rem; margin-top:1rem;">
+        <button type="button" class="btn" data-action="close-receipt-scanner">Cancelar</button>
+        <button type="button" id="btn-commit-receipt" class="btn btn-primary" data-action="commit-receipt" disabled>
+          <i class="fa-solid fa-floppy-disk"></i> Guardar en Productos (0)
+        </button>
+      </div>
+    </dialog>
   `;
 
   refreshCategoryFilterOptions();
@@ -1710,6 +1809,257 @@ Huevos. 3 maple"></textarea>
     item.included = Boolean(target.checked);
     renderKeepPreviewBody();
   });
+
+  const handleReceiptFilesSelected = async fileList => {
+    const files = Array.from(fileList || []).filter(Boolean);
+    if (files.length === 0) return;
+    const remaining = Math.max(0, 8 - receiptPhotosQueue.length);
+    if (remaining === 0) {
+      ctx.showStatus('Máximo 8 fotos por escaneo de ticket.', true);
+      return;
+    }
+    const slice = files.slice(0, remaining);
+    const statusEl = document.getElementById('receipt-scan-status');
+    if (statusEl) {
+      statusEl.hidden = false;
+      statusEl.className = 'text-muted';
+      statusEl.textContent = `Optimizando ${slice.length} foto(s) del ticket...`;
+    }
+    for (const file of slice) {
+      const processed = await fileToCompressedDataUrl(file, { profile: 'receipt' });
+      receiptPhotosQueue.push({
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        filename: processed.filename || file.name,
+        mimeType: processed.mimeType || 'image/jpeg',
+        dataUrl: processed.dataUrl,
+        sizeBytes: processed.finalSize || processed.dataUrl?.length || 0
+      });
+    }
+    if (statusEl) statusEl.hidden = true;
+    if (files.length > remaining) {
+      ctx.showStatus(`Se agregaron ${remaining} fotos (límite 8 por escaneo).`, true);
+    }
+    renderReceiptPhotoQueue();
+  };
+
+  document.getElementById('receipt-files-input')?.addEventListener(
+    'change',
+    async e => {
+      await handleReceiptFilesSelected(e.target.files);
+      e.target.value = '';
+    },
+    { signal }
+  );
+
+  document.getElementById('receipt-camera-input')?.addEventListener(
+    'change',
+    async e => {
+      await handleReceiptFilesSelected(e.target.files);
+      e.target.value = '';
+    },
+    { signal }
+  );
+
+  document.getElementById('receipt-commit-store')?.addEventListener(
+    'input',
+    e => {
+      e.target.dataset.userEdited = '1';
+    },
+    { signal }
+  );
+
+  document.getElementById('receipt-preview-body')?.addEventListener(
+    'input',
+    e => {
+      const target = e.target;
+      const idx = Number(target?.dataset?.receiptIdx);
+      const field = target?.dataset?.receiptField;
+      if (!receiptScanPreview || !Number.isInteger(idx) || !field || field === 'included' || field === 'commitAction') return;
+      const item = receiptScanPreview.items?.[idx];
+      if (!item) return;
+      if (field === 'unitPrice') {
+        const val = Number(target.value || 0);
+        item.unitPrice = Number.isFinite(val) && val >= 0 ? val : 0;
+        item.lineTotal = Math.round(item.unitPrice * Number(item.receiptUnits || 1) * 100) / 100;
+      } else {
+        item[field] = target.value;
+      }
+      updateReceiptCommitSummaryUi();
+    },
+    { signal }
+  );
+
+  document.getElementById('receipt-commit-store')?.addEventListener(
+    'input',
+    e => {
+      e.target.dataset.userEdited = '1';
+    },
+    { signal }
+  );
+
+  document.getElementById('receipt-preview-body')?.addEventListener(
+    'change',
+    e => {
+      const target = e.target;
+      const idx = Number(target?.dataset?.receiptIdx);
+      const field = target?.dataset?.receiptField;
+      if (!receiptScanPreview || !Number.isInteger(idx) || !field) return;
+      const item = receiptScanPreview.items?.[idx];
+      if (!item) return;
+      if (field === 'included') {
+        item.included = Boolean(target.checked);
+        renderReceiptPreviewBody();
+      } else if (field === 'commitAction') {
+        item.commitAction = target.value;
+        item.included = target.value !== 'skip';
+        renderReceiptPreviewBody();
+      } else if (field === 'category') {
+        item.category = target.value || 'General';
+      }
+    },
+    { signal }
+  );
+
+  renderReceiptPhotoQueue();
+}
+
+function renderReceiptPhotoQueue() {
+  const queueEl = document.getElementById('receipt-photo-queue');
+  const countEl = document.getElementById('receipt-photos-count');
+  const clearBtn = document.getElementById('btn-clear-receipt-photos');
+  if (countEl) countEl.textContent = `${receiptPhotosQueue.length} / 8 fotos`;
+  if (clearBtn) clearBtn.disabled = receiptPhotosQueue.length === 0;
+  if (!queueEl) return;
+
+  if (receiptPhotosQueue.length === 0) {
+    queueEl.innerHTML =
+      '<p class="text-muted" style="margin:0; font-size:0.86rem;">Sin fotos cargadas todavía. Saca o elige una o varias partes del ticket en orden.</p>';
+    return;
+  }
+
+  queueEl.innerHTML = receiptPhotosQueue
+    .map(
+      (ph, idx) => `
+      <div class="receipt-photo-card" data-receipt-photo="${escapeHtml(ph.id)}">
+        <img src="${escapeHtml(ph.dataUrl)}" alt="Ticket parte ${idx + 1}" class="receipt-photo-thumb">
+        <div class="receipt-photo-meta">
+          <strong>Foto ${idx + 1}</strong>
+          <small class="text-muted">${Math.max(1, Math.round(Number(ph.sizeBytes || 0) / 1024))} KB</small>
+        </div>
+        <div class="receipt-photo-controls">
+          <button type="button" class="btn btn-sm" data-action="receipt-photo-up" data-idx="${idx}" ${idx === 0 ? 'disabled' : ''} title="Mover arriba"><i class="fa-solid fa-arrow-up"></i></button>
+          <button type="button" class="btn btn-sm" data-action="receipt-photo-down" data-idx="${idx}" ${idx === receiptPhotosQueue.length - 1 ? 'disabled' : ''} title="Mover abajo"><i class="fa-solid fa-arrow-down"></i></button>
+          <button type="button" class="btn btn-sm btn-danger" data-action="receipt-photo-remove" data-idx="${idx}" title="Quitar"><i class="fa-solid fa-xmark"></i></button>
+        </div>
+      </div>`
+    )
+    .join('');
+}
+
+function updateReceiptCommitSummaryUi() {
+  const commitBtn = document.getElementById('btn-commit-receipt');
+  const statsEl = document.getElementById('receipt-preview-stats');
+  const items = receiptScanPreview?.items || [];
+  const activeItems = items.filter(i => i.included && i.commitAction !== 'skip');
+  const newCount = items.filter(i => i.matchStatus === 'new').length;
+  const diffCount = items.filter(i => i.matchStatus === 'existing_price_diff').length;
+  const sameCount = items.filter(i => i.matchStatus === 'existing_same').length;
+
+  if (commitBtn) {
+    commitBtn.disabled = activeItems.length === 0;
+    commitBtn.innerHTML = `<i class="fa-solid fa-floppy-disk"></i> Guardar en Productos (${activeItems.length})`;
+  }
+  if (statsEl) {
+    const ticketTotal = receiptScanPreview?.store?.total || items.reduce((a, b) => a + Number(b.lineTotal || 0), 0);
+    statsEl.innerHTML = `
+      <span class="badge badge-success">${activeItems.length} seleccionados</span>
+      <span class="badge">${newCount} nuevos</span>
+      ${diffCount > 0 ? `<span class="badge badge-warn">${diffCount} precio distinto</span>` : ''}
+      ${sameCount > 0 ? `<span class="badge">${sameCount} mismo precio</span>` : ''}
+      ${ticketTotal > 0 ? `<span class="badge">Total ticket: ${formatMoney(ticketTotal)}</span>` : ''}
+    `;
+  }
+}
+
+function renderReceiptPreviewBody() {
+  const sectionEl = document.getElementById('receipt-preview-section');
+  const bodyEl = document.getElementById('receipt-preview-body');
+  const storeInput = document.getElementById('receipt-commit-store');
+  if (!sectionEl || !bodyEl) return;
+
+  if (!receiptScanPreview || !Array.isArray(receiptScanPreview.items)) {
+    sectionEl.hidden = true;
+    updateReceiptCommitSummaryUi();
+    return;
+  }
+
+  sectionEl.hidden = false;
+  if (storeInput && !storeInput.dataset.userEdited) {
+    storeInput.value = receiptScanPreview.store?.name || document.getElementById('receipt-store-hint')?.value?.trim() || '';
+  }
+
+  document.querySelectorAll('[data-action="filter-receipt-preview"]').forEach(btn => {
+    btn.classList.toggle('btn-primary', btn.dataset.filter === receiptPreviewFilter);
+  });
+
+  const items = receiptScanPreview.items;
+  const visible = items.filter(item => {
+    if (receiptPreviewFilter === 'new') return item.matchStatus === 'new';
+    if (receiptPreviewFilter === 'diff') return item.matchStatus === 'existing_price_diff';
+    return true;
+  });
+
+  updateReceiptCommitSummaryUi();
+
+  if (visible.length === 0) {
+    bodyEl.innerHTML = '<p class="text-muted" style="margin:0.5rem 0;">No hay productos extraídos en este filtro.</p>';
+    return;
+  }
+
+  bodyEl.innerHTML = visible
+    .map(item => {
+      const idx = item.index;
+      const cats = Array.from(new Set([...DEFAULT_CATEGORIES, item.category || 'General'])).filter(Boolean);
+      const match = item.matchedProduct;
+      const matchBadge =
+        item.matchStatus === 'new'
+          ? '<span class="badge badge-success">Nuevo</span>'
+          : item.matchStatus === 'existing_price_diff'
+            ? `<span class="badge badge-warn">Ya existe (${formatMoney(match?.price || 0)} → ${formatMoney(item.unitPrice)})</span>`
+            : `<span class="badge">Ya existe (${formatMoney(match?.price || 0)})</span>`;
+
+      return `
+        <div class="receipt-preview-row ${item.included && item.commitAction !== 'skip' ? '' : 'receipt-row-excluded'}">
+          <label class="receipt-row-check">
+            <input type="checkbox" data-receipt-field="included" data-receipt-idx="${idx}" ${item.included && item.commitAction !== 'skip' ? 'checked' : ''} aria-label="Incluir ${escapeHtml(item.name)}">
+          </label>
+          <div class="receipt-row-main">
+            <div class="receipt-row-fields">
+              <input type="text" data-receipt-field="name" data-receipt-idx="${idx}" value="${escapeHtml(item.name)}" placeholder="Nombre del producto" aria-label="Nombre">
+              <input type="number" step="0.01" min="0" data-receipt-field="unitPrice" data-receipt-idx="${idx}" value="${Number(item.unitPrice || 0)}" placeholder="Precio unitario" aria-label="Precio unitario">
+              <input type="text" data-receipt-field="quantity" data-receipt-idx="${idx}" value="${escapeHtml(item.quantity || '1')}" placeholder="Cant./Envase" aria-label="Presentación">
+              <select data-receipt-field="category" data-receipt-idx="${idx}" aria-label="Categoría">
+                ${cats.map(c => `<option value="${escapeHtml(c)}" ${c === item.category ? 'selected' : ''}>${escapeHtml(c)}</option>`).join('')}
+              </select>
+              <input type="text" data-receipt-field="sku" data-receipt-idx="${idx}" value="${escapeHtml(item.sku || '')}" placeholder="SKU" aria-label="SKU">
+            </div>
+            <div class="receipt-row-meta">
+              <div class="receipt-row-badges">
+                ${matchBadge}
+                ${item.receiptUnits > 1 ? `<span class="badge">Ticket: ${item.receiptUnits} × ${formatMoney(item.unitPrice)} = ${formatMoney(item.lineTotal)}</span>` : ''}
+                ${item.duplicateInReceipt ? '<span class="badge">Consolidado en ticket</span>' : ''}
+                ${item.rawName && item.rawName !== item.name ? `<small class="text-muted">Ticket: <code>${escapeHtml(item.rawName)}</code>${item.brand ? ` (${escapeHtml(item.brand)})` : ''}</small>` : ''}
+              </div>
+              <select data-receipt-field="commitAction" data-receipt-idx="${idx}" aria-label="Acción al guardar" style="margin:0; font-size:0.8rem; padding:0.25rem 0.45rem;">
+                <option value="create" ${item.commitAction === 'create' ? 'selected' : ''}>${match && !match.can_edit ? 'Crear copia propia' : 'Crear nuevo'}</option>
+                ${match?.can_edit ? `<option value="update_price" ${item.commitAction === 'update_price' ? 'selected' : ''}>Actualizar precio existente</option>` : ''}
+                <option value="skip" ${item.commitAction === 'skip' ? 'selected' : ''}>Omitir</option>
+              </select>
+            </div>
+          </div>
+        </div>`;
+    })
+    .join('');
 }
 
 const listsFeature = {
@@ -1883,6 +2233,217 @@ const listsFeature = {
     'close-product-dialog': () => {
       const dialog = document.getElementById('dialog-product');
       if (dialog?.open) dialog.close();
+    },
+    'open-receipt-scanner': () => {
+      const dialog = document.getElementById('dialog-scan-receipt');
+      const storeEl = document.getElementById('receipt-commit-store');
+      if (storeEl) delete storeEl.dataset.userEdited;
+      renderReceiptPhotoQueue();
+      renderReceiptPreviewBody();
+      if (dialog && !dialog.open) dialog.showModal();
+    },
+    'close-receipt-scanner': () => {
+      const dialog = document.getElementById('dialog-scan-receipt');
+      if (dialog?.open) dialog.close();
+    },
+    'trigger-receipt-files': () => {
+      document.getElementById('receipt-files-input')?.click();
+    },
+    'trigger-receipt-camera': () => {
+      document.getElementById('receipt-camera-input')?.click();
+    },
+    'clear-receipt-photos': () => {
+      receiptPhotosQueue = [];
+      renderReceiptPhotoQueue();
+    },
+    'receipt-photo-up': (_ctx, el) => {
+      const idx = Number(el.dataset.idx);
+      if (!Number.isInteger(idx) || idx <= 0 || idx >= receiptPhotosQueue.length) return;
+      [receiptPhotosQueue[idx - 1], receiptPhotosQueue[idx]] = [receiptPhotosQueue[idx], receiptPhotosQueue[idx - 1]];
+      renderReceiptPhotoQueue();
+    },
+    'receipt-photo-down': (_ctx, el) => {
+      const idx = Number(el.dataset.idx);
+      if (!Number.isInteger(idx) || idx < 0 || idx >= receiptPhotosQueue.length - 1) return;
+      [receiptPhotosQueue[idx], receiptPhotosQueue[idx + 1]] = [receiptPhotosQueue[idx + 1], receiptPhotosQueue[idx]];
+      renderReceiptPhotoQueue();
+    },
+    'receipt-photo-remove': (_ctx, el) => {
+      const idx = Number(el.dataset.idx);
+      if (!Number.isInteger(idx) || idx < 0 || idx >= receiptPhotosQueue.length) return;
+      receiptPhotosQueue.splice(idx, 1);
+      renderReceiptPhotoQueue();
+    },
+    'analyze-receipt': async ctx => {
+      const rawText = document.getElementById('receipt-raw-text')?.value?.trim() || '';
+      const storeHint = document.getElementById('receipt-store-hint')?.value?.trim() || '';
+      const statusEl = document.getElementById('receipt-scan-status');
+      const btn = document.getElementById('btn-analyze-receipt');
+
+      if (receiptPhotosQueue.length === 0 && !rawText) {
+        ctx.showStatus('Agrega al menos una foto del ticket o pega texto OCR.', true);
+        return;
+      }
+
+      if (btn) btn.disabled = true;
+      if (statusEl) {
+        statusEl.hidden = false;
+        statusEl.className = 'text-muted';
+        statusEl.textContent = 'Analizando ticket y detectando productos y precios...';
+      }
+
+      try {
+        const totalChars = receiptPhotosQueue.reduce((acc, p) => acc + String(p.dataUrl || '').length, 0);
+        // Si supera ~3.4 MB base64, dividir en sub-lotes para respetar el límite serverless de Vercel
+        const useChunked = receiptPhotosQueue.length > 3 && totalChars > 3400000;
+        let finalRes = null;
+
+        if (!useChunked) {
+          finalRes = await api('/api/products/scan-receipt', {
+            method: 'POST',
+            body: {
+              images: receiptPhotosQueue.map(p => ({ filename: p.filename, mimeType: p.mimeType, dataUrl: p.dataUrl })),
+              storeHint,
+              rawText
+            }
+          });
+        } else {
+          const allItems = [];
+          let detectedStore = { name: storeHint, address: '', date: '', time: '', total: 0 };
+          let usedProvider = 'gemini-vision-receipt';
+          for (let start = 0; start < receiptPhotosQueue.length; start += 3) {
+            const slice = receiptPhotosQueue.slice(start, start + 3);
+            if (statusEl) {
+              statusEl.textContent = `Analizando tramo ${Math.floor(start / 3) + 1} de ${Math.ceil(receiptPhotosQueue.length / 3)}...`;
+            }
+            const partRes = await api('/api/products/scan-receipt', {
+              method: 'POST',
+              body: {
+                images: slice.map(p => ({ filename: p.filename, mimeType: p.mimeType, dataUrl: p.dataUrl })),
+                storeHint: detectedStore.name || storeHint,
+                rawText: start === 0 ? rawText : ''
+              }
+            });
+            usedProvider = partRes.provider || usedProvider;
+            if (!detectedStore.name && partRes.store?.name) detectedStore = { ...detectedStore, ...partRes.store };
+            if (partRes.store?.total) detectedStore.total = partRes.store.total;
+            for (const item of partRes.items || []) {
+              const dup = allItems.find(
+                prev =>
+                  Math.abs(Number(prev.unitPrice || 0) - Number(item.unitPrice || 0)) < 0.02 &&
+                  ((prev.sku && item.sku && prev.sku === item.sku) ||
+                    normalizeSearchStr(prev.rawName || prev.name) === normalizeSearchStr(item.rawName || item.name))
+              );
+              if (!dup) {
+                allItems.push({ ...item, index: allItems.length });
+              }
+            }
+          }
+          finalRes = { ok: true, provider: usedProvider, store: detectedStore, items: allItems };
+        }
+
+        receiptScanPreview = finalRes;
+        receiptPreviewFilter = 'all';
+        const storeCommitEl = document.getElementById('receipt-commit-store');
+        if (storeCommitEl) delete storeCommitEl.dataset.userEdited;
+        renderReceiptPreviewBody();
+
+        if (statusEl) {
+          if ((finalRes.items || []).length === 0) {
+            statusEl.className = 'text-muted';
+            statusEl.textContent = finalRes.message || 'No se detectaron productos. Si no hay IA configurada, pega el texto OCR arriba.';
+          } else {
+            statusEl.className = 'text-ok';
+            statusEl.textContent = `Detectados ${finalRes.items.length} producto(s) (${finalRes.provider}). Revisa los datos antes de guardar.`;
+          }
+        }
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    },
+    'filter-receipt-preview': (_ctx, el) => {
+      receiptPreviewFilter = el.dataset.filter || 'all';
+      renderReceiptPreviewBody();
+    },
+    'toggle-all-receipt-items': (_ctx, el) => {
+      if (!receiptScanPreview?.items) return;
+      const include = el.dataset.include === '1';
+      for (const item of receiptScanPreview.items) {
+        if (!include) {
+          item.included = false;
+        } else {
+          const matchesFilter =
+            receiptPreviewFilter === 'all' ||
+            (receiptPreviewFilter === 'new' && item.matchStatus === 'new') ||
+            (receiptPreviewFilter === 'diff' && item.matchStatus === 'existing_price_diff');
+          if (matchesFilter && item.commitAction !== 'skip') {
+            item.included = true;
+          } else if (matchesFilter && item.commitAction === 'skip') {
+            item.commitAction = item.matchedProduct?.can_edit ? 'update_price' : 'create';
+            item.included = true;
+          }
+        }
+      }
+      renderReceiptPreviewBody();
+    },
+    'commit-receipt': async ctx => {
+      const items = receiptScanPreview?.items || [];
+      const storeLocation = document.getElementById('receipt-commit-store')?.value?.trim() || '';
+      const defaultVisibility = document.getElementById('receipt-commit-visibility')?.value === 'public' ? 'public' : 'private';
+      const commitBtn = document.getElementById('btn-commit-receipt');
+
+      const toSend = items
+        .filter(i => i.included && i.commitAction !== 'skip' && String(i.name || '').trim())
+        .map(i => ({
+          included: true,
+          commitAction: i.commitAction,
+          matchedProductId: i.matchedProduct?.id || null,
+          name: i.name,
+          brand: i.brand,
+          unitPrice: i.unitPrice,
+          quantity: i.quantity,
+          isPack: Boolean(i.isPack),
+          category: i.category,
+          sku: i.sku,
+          rawName: i.rawName,
+          storeLocation
+        }));
+
+      if (toSend.length === 0) {
+        ctx.showStatus('Marca al menos un producto para guardar en el catálogo.', true);
+        return;
+      }
+
+      if (commitBtn) commitBtn.disabled = true;
+      try {
+        const res = await api('/api/products/scan-receipt/commit', {
+          method: 'POST',
+          body: { storeLocation, defaultVisibility, items: toSend }
+        });
+
+        for (const prod of res.products || []) {
+          const existingIdx = cachedProducts.findIndex(p => Number(p.id) === Number(prod.id));
+          if (existingIdx > -1) {
+            cachedProducts[existingIdx] = prod;
+          } else {
+            cachedProducts.unshift(prod);
+          }
+        }
+        globalEcoState.loaded = false;
+        refreshCategoryFilterOptions();
+        renderProductsGrid();
+        syncAllListsQuickSelects();
+
+        const dialog = document.getElementById('dialog-scan-receipt');
+        if (dialog?.open) dialog.close();
+        receiptPhotosQueue = [];
+        receiptScanPreview = null;
+        ctx.showStatus(
+          `Ticket guardado: ${res.createdCount || 0} producto(s) nuevo(s) y ${res.updatedCount || 0} precio(s) actualizado(s).`
+        );
+      } finally {
+        if (commitBtn) commitBtn.disabled = false;
+      }
     },
     'lookup-product-barcode': async (ctx) => {
       const code = document.getElementById('prod-barcode')?.value;

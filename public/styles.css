@@ -2413,3 +2413,118 @@ h2 {
   min-width: 0;
   flex: 1 1 200px;
 }
+
+/* Modal de escaneo multi-foto de tickets en Productos */
+.receipt-scan-dialog {
+  max-inline-size: min(940px, 96vw);
+}
+
+.receipt-photo-queue {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 0.6rem;
+}
+
+.receipt-photo-card {
+  border: 1px solid var(--border);
+  border-radius: 0.65rem;
+  background: var(--surface);
+  padding: 0.45rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.receipt-photo-thumb {
+  width: 100%;
+  height: 110px;
+  object-fit: cover;
+  border-radius: 0.45rem;
+  border: 1px solid var(--border);
+}
+
+.receipt-photo-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.82rem;
+}
+
+.receipt-photo-controls {
+  display: flex;
+  gap: 0.25rem;
+  justify-content: flex-end;
+}
+
+.receipt-preview-scroll {
+  max-height: 46vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  padding-right: 0.25rem;
+}
+
+.receipt-preview-row {
+  display: flex;
+  gap: 0.6rem;
+  align-items: flex-start;
+  padding: 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: 0.65rem;
+  background: var(--surface);
+}
+
+.receipt-row-excluded {
+  opacity: 0.55;
+}
+
+.receipt-row-check {
+  padding-top: 0.35rem;
+  cursor: pointer;
+}
+
+.receipt-row-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.receipt-row-fields {
+  display: grid;
+  grid-template-columns: minmax(170px, 2.2fr) minmax(95px, 0.9fr) minmax(85px, 0.8fr) minmax(130px, 1.1fr) minmax(85px, 0.85fr);
+  gap: 0.45rem;
+}
+
+.receipt-row-fields input,
+.receipt-row-fields select {
+  margin: 0;
+  min-width: 0;
+  width: 100%;
+}
+
+.receipt-row-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.receipt-row-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+@media (max-width: 680px) {
+  .receipt-row-fields {
+    grid-template-columns: 1fr 1fr;
+  }
+  .receipt-row-fields input[data-receipt-field="name"] {
+    grid-column: 1 / -1;
+  }
+}

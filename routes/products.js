@@ -1,5 +1,6 @@
 const { safeJson } = require('../lib/helpers');
 const { normalizeText } = require('../lib/keep-importer');
+const { matchReceiptItemsWithCatalog } = require('../lib/receipt-scanner');
 
 function hydrateProduct(row, coupleId) {
   if (!row) return row;
@@ -76,6 +77,157 @@ module.exports = async function handle(c) {
       lookupMatch
     });
     return send(200, result);
+  }
+
+  // 2b. Escaneo multi-foto de ticket de compra (previsualización sin guardar)
+  if (apiPath === '/api/products/scan-receipt' && req.method === 'POST') {
+    const body = await c.body();
+    const images = Array.isArray(body.images) ? body.images : [];
+    const storeHint = String(body.storeHint || '').trim();
+    const rawText = String(body.rawText || '').trim();
+
+    if (images.length === 0 && !rawText) {
+      return send(400, { error: 'Envía al menos una foto del ticket o pega el texto OCR.' });
+    }
+    if (images.length > 8) {
+      return send(400, { error: 'Máximo 8 fotos por escaneo de ticket.' });
+    }
+
+    const result = await ctx.analyzeReceiptWithAi({ images, storeHint, rawText });
+    const catalogRows = db
+      .prepare(
+        `SELECT * FROM products
+         WHERE couple_id = ? OR visibility = 'public'
+         ORDER BY CASE WHEN couple_id = ? THEN 0 ELSE 1 END, id DESC`
+      )
+      .all(coupleId, coupleId);
+    const catalog = catalogRows.map(r => hydrateProduct(r, coupleId));
+    const matchedItems = matchReceiptItemsWithCatalog(result.items || [], catalog, coupleId);
+
+    const summary = {
+      totalItems: matchedItems.length,
+      newCount: matchedItems.filter(i => i.matchStatus === 'new').length,
+      priceDiffCount: matchedItems.filter(i => i.matchStatus === 'existing_price_diff').length,
+      samePriceCount: matchedItems.filter(i => i.matchStatus === 'existing_same').length,
+      estimatedTicketTotal: Math.round(
+        matchedItems.reduce((acc, i) => acc + Number(i.lineTotal || 0), 0) * 100
+      ) / 100
+    };
+
+    return send(200, {
+      ...result,
+      items: matchedItems,
+      summary
+    });
+  }
+
+  // 2c. Confirmar y guardar masivamente productos/precios extraídos de un ticket
+  if (apiPath === '/api/products/scan-receipt/commit' && req.method === 'POST') {
+    const body = await c.body();
+    const rawItems = Array.isArray(body.items) ? body.items : null;
+    if (!rawItems) {
+      return send(400, { error: 'Envía un arreglo de ítems para guardar desde el ticket.' });
+    }
+
+    const cleanStoreLocation = String(body.storeLocation || '').trim();
+    const defaultVisibility = body.defaultVisibility === 'public' ? 'public' : 'private';
+    const includedItems = rawItems.filter(it => it && it.included !== false && it.commitAction !== 'skip' && String(it.name || '').trim());
+    if (includedItems.length === 0) {
+      return send(400, { error: 'Selecciona al menos un producto válido para guardar.' });
+    }
+
+    const insertStmt = db.prepare(`
+      INSERT INTO products (
+        couple_id, created_by, name, description, price, quantity, is_pack,
+        category, barcode, image_url, extra_images_json, visibility, ocr_raw_text, store_location
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    const findOwnedStmt = db.prepare('SELECT * FROM products WHERE id = ? AND couple_id = ?');
+    const updateOwnedStmt = db.prepare(`
+      UPDATE products
+      SET price = ?,
+          store_location = COALESCE(NULLIF(?, ''), store_location),
+          updated_at = datetime('now')
+      WHERE id = ? AND couple_id = ?
+    `);
+    const findByIdStmt = db.prepare('SELECT * FROM products WHERE id = ?');
+
+    let createdCount = 0;
+    let updatedCount = 0;
+    let skippedCount = rawItems.length - includedItems.length;
+    const affectedProducts = [];
+
+    db.exec('BEGIN');
+    try {
+      for (const item of includedItems) {
+        const name = String(item.name || '').trim();
+        if (!name) {
+          skippedCount++;
+          continue;
+        }
+        const parsedPrice = Number(item.unitPrice ?? item.price ?? 0);
+        const unitPrice = Number.isFinite(parsedPrice) && parsedPrice >= 0 ? Math.round(parsedPrice * 100) / 100 : 0;
+        const quantity = String(item.quantity ?? '1').trim() || '1';
+        const isPack = item.isPack === true || item.isPack === 1 || item.is_pack === true || item.is_pack === 1 ? 1 : 0;
+        const category = String(item.category || 'General').trim() || 'General';
+        const barcode = String(item.sku ?? item.barcode ?? '').trim();
+        const brand = String(item.brand || '').trim();
+        const itemStore = String(item.storeLocation ?? cleanStoreLocation).trim();
+        const rawName = String(item.rawName || item.ocr_raw_text || '').trim();
+        const description =
+          String(item.description || '').trim() ||
+          [brand ? `Marca: ${brand}` : '', itemStore ? `Ticket: ${itemStore}` : ''].filter(Boolean).join(' · ');
+        const visibility = item.visibility === 'public' || item.visibility === 'private' ? item.visibility : defaultVisibility;
+
+        const targetId = Number(item.matchedProductId || 0);
+        if (item.commitAction === 'update_price' && targetId > 0) {
+          const owned = findOwnedStmt.get(targetId, coupleId);
+          if (owned) {
+            updateOwnedStmt.run(unitPrice, itemStore, targetId, coupleId);
+            const updatedRow = findByIdStmt.get(targetId);
+            if (updatedRow) affectedProducts.push(hydrateProduct(updatedRow, coupleId));
+            updatedCount++;
+            continue;
+          }
+          if (item.skipIfNotOwner) {
+            skippedCount++;
+            continue;
+          }
+        }
+
+        const info = insertStmt.run(
+          coupleId,
+          user.id,
+          name,
+          description,
+          unitPrice,
+          quantity,
+          isPack,
+          category,
+          barcode,
+          '',
+          '[]',
+          visibility,
+          rawName,
+          itemStore
+        );
+        const createdRow = findByIdStmt.get(Number(info.lastInsertRowid));
+        if (createdRow) affectedProducts.push(hydrateProduct(createdRow, coupleId));
+        createdCount++;
+      }
+      db.exec('COMMIT');
+    } catch (err) {
+      try { db.exec('ROLLBACK'); } catch (_) {}
+      throw err;
+    }
+
+    return send(201, {
+      ok: true,
+      createdCount,
+      updatedCount,
+      skippedCount,
+      products: affectedProducts
+    });
   }
 
   // 3. Listar productos accesibles (propios y/o públicos)

@@ -1349,6 +1349,194 @@ Jabón de manos`;
     });
     assert.equal(crossConv.status, 404);
 
+    // ==================== TESTS: ESCANEO MULTI-FOTO DE TICKETS (TADICOR) ====================
+    const receiptScanner = require('./lib/receipt-scanner');
+    const tadicorSample = [
+      'TADICOR LAS HERAS',
+      'DINOSAURIO S.A.',
+      'CUIT: 30-69847147-2',
+      'DOM.COM.: Manuel Saez s/n esq Acc.Norte',
+      'Fecha : 06/12/26    Hora: 13:22',
+      'FACTURA B',
+      '2120978  BUD.PA.CH.CCH160          2598.00',
+      'PAMELA      2x1299.00x      UN',
+      '3420063  LACTAL VENEZX600          3190.00',
+      '2540683  FIDEOS.LUCC.MO#x500G      2299.00',
+      '2540683  FIDEOS.LUCC.MO#x500G      2299.00',
+      '3080288  COCACOLAPETX2500L         6390.00'
+    ].join('\n');
+
+    const parsedSample = receiptScanner.parseReceiptTextFallback(tadicorSample);
+    assert.equal(parsedSample.store.name, 'Tadicor Las Heras');
+    assert.equal(parsedSample.store.date, '2026-12-06');
+    assert.equal(parsedSample.items.length, 5);
+    assert.equal(parsedSample.items[0].sku, '2120978');
+    assert.equal(parsedSample.items[0].unitPrice, 1299);
+    assert.equal(parsedSample.items[0].receiptUnits, 2);
+    assert.equal(parsedSample.items[0].lineTotal, 2598);
+    assert.equal(parsedSample.items[0].brand, 'PAMELA');
+    assert.equal(parsedSample.items[4].sku, '3080288');
+    assert.equal(parsedSample.items[4].unitPrice, 6390);
+    assert.equal(parsedSample.items[4].quantity, '2.5L');
+
+    // Solapamiento entre foto 1 y foto 2 + continuación de multiplicador partido en borde
+    const page1 = receiptScanner.parseReceiptTextFallback(
+      [
+        'TADICOR LAS HERAS',
+        '2120978 BUD.PA.CH.CCH160 2598.00',
+        'PAMELA 2x1299.00x UN',
+        '2540683 FIDEOS.LUCC.MO#x500G 2299.00',
+        '2540683 FIDEOS.LUCC.MO#x500G 2299.00',
+        '2142552 GALLETA.BON.505G 10175.00'
+      ].join('\n')
+    );
+    const page2 = receiptScanner.parseReceiptTextFallback(
+      [
+        'BONANZA 5x2035.00x UN',
+        '3080288 COCACOLAPETX2500L 6390.00'
+      ].join('\n')
+    );
+    const mergedPages = receiptScanner.mergeMultiPhotoReceiptPages([
+      { ...page1, photoIndex: 0 },
+      { ...page2, photoIndex: 1 }
+    ]);
+    assert.equal(mergedPages.items.length, 4);
+    // Los dos fideos idénticos en la misma foto se consolidan en 1 ítem de catálogo
+    const fideosItem = mergedPages.items.find(i => i.sku === '2540683');
+    assert.equal(fideosItem.receiptUnits, 2);
+    assert.equal(fideosItem.unitPrice, 2299);
+    // El multiplicador BONANZA al inicio de la foto 2 completa al último ítem de la foto 1
+    const galletaItem = mergedPages.items.find(i => i.sku === '2142552');
+    assert.equal(galletaItem.receiptUnits, 5);
+    assert.equal(galletaItem.unitPrice, 2035);
+    assert.equal(galletaItem.brand, 'BONANZA');
+
+    // Solapamiento de borde entre dos fotos consecutivas
+    const overlapP1 = receiptScanner.parseReceiptTextFallback('3420063 LACTAL VENEZX600 3190.00\n3080288 COCACOLAPETX2500L 6390.00');
+    const overlapP2 = receiptScanner.parseReceiptTextFallback('3080288 COCACOLAPETX2500L 6390.00\n2170004 EDUL.CHUKERX500ML 3569.00');
+    const mergedOverlap = receiptScanner.mergeMultiPhotoReceiptPages([
+      { ...overlapP1, photoIndex: 0 },
+      { ...overlapP2, photoIndex: 1 }
+    ]);
+    assert.equal(mergedOverlap.items.length, 3);
+
+    // Crear producto existente de u1 para probar detección de precio distinto en scan-receipt
+    const existingBeer = await req(
+      '/api/products',
+      'POST',
+      {
+        name: 'Lactal Veneziana 600g',
+        price: 2800,
+        quantity: '600g',
+        category: 'Panadería / Snacks',
+        barcode: '3420063',
+        store_location: 'Tadicor Las Heras',
+        visibility: 'private'
+      },
+      u1.token
+    );
+    assert.equal(existingBeer.product.barcode, '3420063');
+
+    // Guardias 400
+    const emptyScanRes = await fetch(`${baseUrl}/api/products/scan-receipt`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${u1.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ images: [], rawText: '' })
+    });
+    assert.equal(emptyScanRes.status, 400);
+
+    const tooManyScanRes = await fetch(`${baseUrl}/api/products/scan-receipt`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${u1.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        images: Array.from({ length: 9 }, (_, idx) => ({ filename: `p${idx}.png`, base64: 'AA==' }))
+      })
+    });
+    assert.equal(tooManyScanRes.status, 400);
+
+    // Scan preview vía /api/v1/products/scan-receipt con rawText de Tadicor
+    const scanPreviewRes = await req(
+      '/api/v1/products/scan-receipt',
+      'POST',
+      { rawText: tadicorSample, storeHint: 'Tadicor Las Heras' },
+      u1.token
+    );
+    assert.equal(scanPreviewRes.ok, true);
+    assert.equal(scanPreviewRes.provider, 'local-receipt-parser');
+    assert.equal(scanPreviewRes.store.name, 'Tadicor Las Heras');
+    assert.equal(scanPreviewRes.items.length, 4);
+
+    const matchedLactal = scanPreviewRes.items.find(i => i.sku === '3420063');
+    assert.equal(matchedLactal.matchStatus, 'existing_price_diff');
+    assert.equal(matchedLactal.commitAction, 'update_price');
+    assert.equal(matchedLactal.matchedProduct.id, existingBeer.product.id);
+
+    // Commit masivo: 1 creación (SKU 2120978 con precio unitario 1299) + 1 actualización de precio propio (3420063 -> 3190)
+    const budinItem = scanPreviewRes.items.find(i => i.sku === '2120978');
+    const commitRes = await req(
+      '/api/v1/products/scan-receipt/commit',
+      'POST',
+      {
+        storeLocation: 'Tadicor Las Heras',
+        defaultVisibility: 'private',
+        items: [
+          {
+            included: true,
+            commitAction: 'create',
+            name: 'Budín Chips Chocolate Pamela',
+            brand: 'PAMELA',
+            unitPrice: budinItem.unitPrice,
+            quantity: '160g',
+            category: 'Panadería / Snacks',
+            sku: '2120978',
+            rawName: budinItem.rawName
+          },
+          {
+            included: true,
+            commitAction: 'update_price',
+            matchedProductId: existingBeer.product.id,
+            name: matchedLactal.name,
+            unitPrice: matchedLactal.unitPrice,
+            sku: '3420063'
+          }
+        ]
+      },
+      u1.token
+    );
+    assert.equal(commitRes.ok, true);
+    assert.equal(commitRes.createdCount, 1);
+    assert.equal(commitRes.updatedCount, 1);
+
+    const u1ProductsAfterCommit = await req('/api/products', 'GET', null, u1.token);
+    const savedBudin = u1ProductsAfterCommit.products.find(p => p.barcode === '2120978');
+    const updatedLactal = u1ProductsAfterCommit.products.find(p => p.id === existingBeer.product.id);
+    assert.equal(savedBudin.price, 1299);
+    assert.equal(savedBudin.store_location, 'Tadicor Las Heras');
+    assert.equal(updatedLactal.price, 3190);
+
+    // Aislamiento entre parejas: demoLogin1 no puede sobrescribir el precio del producto de u1 vía update_price
+    const crossCommitRes = await req(
+      '/api/products/scan-receipt/commit',
+      'POST',
+      {
+        storeLocation: 'Otro Super',
+        items: [
+          {
+            included: true,
+            commitAction: 'update_price',
+            matchedProductId: existingBeer.product.id,
+            name: 'Intento Ajeno',
+            unitPrice: 99,
+            skipIfNotOwner: true
+          }
+        ]
+      },
+      demoLogin1.token
+    );
+    assert.equal(crossCommitRes.updatedCount, 0);
+    const u1CheckIntact = await req('/api/products', 'GET', null, u1.token);
+    assert.equal(u1CheckIntact.products.find(p => p.id === existingBeer.product.id).price, 3190);
+
     console.log('✓ Todos los tests de Fase 1, Fase 2, Herramientas, Vercel Serverless, Backups y SpiderWebAPI pasaron correctamente.');
   } finally {
     server.close();

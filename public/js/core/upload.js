@@ -3,6 +3,7 @@ import { api } from './api.js';
 export const IMAGE_PROFILES = {
   avatar: { maxDimension: 512, quality: 0.85, targetMaxBytes: 120 * 1024 },
   product: { maxDimension: 1600, quality: 0.86, targetMaxBytes: 850 * 1024 },
+  receipt: { maxDimension: 1800, quality: 0.85, targetMaxBytes: 550 * 1024 },
   photo: { maxDimension: 1600, quality: 0.84, targetMaxBytes: 750 * 1024 }
 };
 

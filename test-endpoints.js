@@ -345,6 +345,30 @@ async function runEndpointAudit() {
       }, t1);
       expect(aiScan.status === 200 && aiScan.data.ok && aiScan.data.imagesReceived === 2, 'POST /api/products/ai-scan failed');
 
+      const receiptPrev = await callApi('/api/products/scan-receipt', 'POST', {
+        rawText: 'TADICOR LAS HERAS\n2120978 BUD.PA.CH.CCH160 2598.00\nPAMELA 2x1299.00x UN',
+        storeHint: 'Tadicor Las Heras'
+      }, t1);
+      expect(receiptPrev.status === 200 && receiptPrev.data.ok && receiptPrev.data.items.length === 1 && receiptPrev.data.items[0].unitPrice === 1299, 'POST /api/products/scan-receipt failed');
+
+      const receiptCommit = await callApi('/api/products/scan-receipt/commit', 'POST', {
+        storeLocation: 'Tadicor Las Heras',
+        defaultVisibility: 'private',
+        items: [{
+          included: true,
+          commitAction: 'create',
+          name: 'Budín Ticket Auditoría',
+          unitPrice: 1299,
+          quantity: '160g',
+          category: 'Panadería / Snacks',
+          sku: '2120978'
+        }]
+      }, t1);
+      expect(receiptCommit.status === 201 && receiptCommit.data.createdCount === 1, 'POST /api/products/scan-receipt/commit failed');
+      if (receiptCommit.data.products?.[0]?.id) {
+        await callApi(`/api/products/${receiptCommit.data.products[0].id}`, 'DELETE', null, t1);
+      }
+
       const delProd = await callApi(`/api/products/${pPriv.data.id}`, 'DELETE', null, t1);
       expect(delProd.status === 200, 'DELETE /api/products/:id failed');
     });
