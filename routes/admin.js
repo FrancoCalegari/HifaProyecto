@@ -177,7 +177,8 @@ module.exports = async function handle(c) {
       spider_ai_model: body.spider_ai_model !== undefined ? String(body.spider_ai_model).trim() : undefined,
       spider_ai_apikey: body.spider_ai_apikey !== undefined ? String(body.spider_ai_apikey).trim() : undefined,
       gemini_apikey: body.gemini_apikey !== undefined ? String(body.gemini_apikey).trim() : undefined,
-      gemini_model: body.gemini_model !== undefined ? String(body.gemini_model).trim() || 'gemini-2.5-flash' : undefined
+      gemini_model: body.gemini_model !== undefined ? String(body.gemini_model).trim() || 'gemini-2.5-flash' : undefined,
+      ocr_service_url: body.ocr_service_url !== undefined ? String(body.ocr_service_url).trim() : undefined
     });
     return send(200, { ok: true, config: updated });
   }

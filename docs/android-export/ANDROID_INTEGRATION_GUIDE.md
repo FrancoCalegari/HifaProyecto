@@ -379,3 +379,69 @@ Ejemplo de ítems devueltos sobre un ticket real de **Vea 26 Palmares Open Mall*
 1. **Pantalla de Captura**: tira horizontal de miniaturas ordenadas (`Foto 1`, `Foto 2`, ...) + botón cámara + selector galería múltiple + campo opcional `Comercio / Lugar` + CTA **`Analizar ticket`**.
 2. **Pantalla de Revisión (`LazyColumn`)**: encabezado editable con `storeLocation` (`Tadicor Las Heras`, `Vea 26 Palmares Open Mall`) y visibilidad (`Privado` / `Público`), lista de tarjetas editables con nombre, **`unitPrice`** (mostrando chip informativo `Ticket: 0.814 kg × $1.490 = $1.212,86` o `Ticket: 2 × $1.299 = $2.598` y, si corresponde, badge de descuento con opción rápida de usar `unitPrice` vs `discountedUnitPrice`), presentación (`quantity`), categoría y badge de cruce (`Nuevo` vs `Ya existe: $X -> $Y` con selector `Crear nuevo` / `Actualizar precio` / `Omitir`).
 3. **Confirmación**: al recibir `201 Created`, actualizar la cache local de productos (`products`) con la lista `products` retornada y mostrar resumen de creados/actualizados sin reiniciar la pantalla.
+
+---
+
+### 6.5 Arquitectura Híbrida con `OCRia-nano-1` en Android (Recomendada)
+
+Para optimizar infraestructura (sin subir fotos pesadas a Vercel Serverless ni correr inferencia ONNX en funciones de 15s) y lograr máxima velocidad en móvil, el backend expone el flujo **`ocrPages` + `bbox`**, donde el OCR corre localmente en Android y el servidor reconstruye filas horizontales, aplica reglas de **Tadicor / Cencosud Vea** y cruza el catálogo.
+
+#### Por qué conviene la tubería mínima en Android (`det.onnx` + `rec_latin.onnx`)
+- Para **tickets fotografiados con cámara** no necesitas compilar Rust/PDFium (`LiteParse`) ni incluir `tablenet.onnx`, `rec_cjk.onnx`, `rec_rtl.onnx` ni `rec_world.onnx`.
+- Descargando bajo demanda solo **`det.onnx`**, **`rec_latin.onnx`** y **`rec_latin.charset.json`** (~8–12 MB al directorio privado `filesDir/ocria/`), el APK permanece liviano, el OCR corre offline en CPU ARM64 y cada ticket envía apenas ~3 KB JSON a `POST /api/v1/products/scan-receipt`.
+- Si a futuro necesitas parsear **PDFs complejos offline con tablas**, puedes escalar al core completo de Rust `liteparse` + PDFium vía UniFFI; y si buscas mayor precisión en tickets térmicos muy borrosos, los pesos de **`llamaindex/OCRia-nano` (v1.5, ~32M params)** usan exactamente el mismo contrato.
+- **Nota de licencia**: los pesos de `OCRia-nano-1` de LlamaIndex son gratuitos para uso personal y empresas con menos de USD 2M en ingresos anuales y menos de USD 2M de financiación total.
+
+#### Dependencia Gradle recomendada (`build.gradle.kts`)
+```kotlin
+dependencies {
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0")
+}
+```
+
+#### Contrato JSON `ocrPages` con `bbox` (`POST /api/v1/products/scan-receipt`)
+
+El backend acepta cualquiera de estos 3 formatos de `bbox`: `[x1, y1, x2, y2]`, `{ "x": ..., "y": ..., "width": ..., "height": ... }` o polígono de 4 puntos `[[x1,y1],[x2,y2],[x3,y3],[x4,y4]]`.
+
+```kotlin
+data class OcrLineBoxDto(
+    val text: String,
+    val bbox: List<Double>, // [x1, y1, x2, y2] en píxeles de la imagen orientada
+    val confidence: Double? = null
+)
+
+data class OcrPagePayloadDto(
+    val photoIndex: Int,
+    val lines: List<OcrLineBoxDto> = emptyList(),
+    val rawText: String = "" // Opcional si no se envían cajas
+)
+
+data class ScanReceiptOcrPagesRequest(
+    val ocrPages: List<OcrPagePayloadDto>,
+    val ocrEngine: String = "ocria-nano-android",
+    val storeHint: String = "",
+    val useAiRefinement: Boolean = true // Solo normaliza nombres/categorías en texto; nunca altera precios
+)
+```
+
+Ejemplo de request liviano (~2–4 KB) para líneas de **Tadicor** o **Vea**:
+
+```json
+{
+  "ocrEngine": "ocria-nano-android",
+  "storeHint": "Vea 26 Palmares Open Mall",
+  "useAiRefinement": true,
+  "ocrPages": [
+    {
+      "photoIndex": 0,
+      "lines": [
+        { "text": "Lechuga Repollada S/E 1 Kg (10.50)", "bbox": [20, 120, 410, 146], "confidence": 0.96 },
+        { "text": "0,814x1,490.00 / 91201", "bbox": [20, 152, 260, 178], "confidence": 0.95 },
+        { "text": "1,212.86", "bbox": [480, 150, 580, 177], "confidence": 0.98 },
+        { "text": "ANSES", "bbox": [20, 182, 110, 206], "confidence": 0.94 },
+        { "text": "-121.28", "bbox": [495, 180, 580, 205], "confidence": 0.97 }
+      ]
+    }
+  ]
+}
+```

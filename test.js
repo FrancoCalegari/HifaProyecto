@@ -1679,6 +1679,99 @@ Jabón de manos`;
     const coflerMatched = veaRescanRes.items.find(i => i.sku === '7790040143654');
     assert.equal(coflerMatched.matchStatus, 'existing_same');
 
+    // ==================== TESTS: ARQUITECTURA HÍBRIDA OCRia-nano (ocrPages + bbox) ====================
+    // 1. Reconstrucción de filas con cajas desordenadas, inclinación ±5px y los 3 formatos de bbox
+    const scrambledBoxes = [
+      // Precios derechos primero (desordenados) + leve inclinación Y
+      { text: '2598.00', bbox: [480, 124, 590, 148], confidence: 0.98 },
+      { text: '1,212.86', bbox: { x: 475, y: 214, width: 115, height: 24 }, confidence: 0.97 },
+      { text: '-121.28', bbox: [[490, 244], [590, 244], [590, 266], [490, 266]], confidence: 0.95 },
+      // Descripciones izquierdas después
+      { text: 'TADICOR LAS HERAS', bbox: [20, 40, 320, 66], confidence: 0.99 },
+      { text: '2120978', bbox: [20, 120, 110, 144], confidence: 0.96 },
+      { text: 'BUD.PA.CH.CCH160', bbox: [122, 121, 350, 145], confidence: 0.95 },
+      { text: 'PAMELA  2x1299.00x  UN', bbox: [20, 152, 340, 176], confidence: 0.94 },
+      { text: 'Lechuga Repollada S/E 1 Kg (10.50)', bbox: [20, 182, 410, 206], confidence: 0.96 },
+      { text: '0,814x1,490.00 / 91201', bbox: [20, 212, 270, 236], confidence: 0.95 },
+      { text: 'ANSES', bbox: [20, 242, 110, 265], confidence: 0.94 }
+    ];
+    const reconstructedText = receiptScanner.reconstructRowsFromOcrBoxes(scrambledBoxes);
+    const parsedFromBoxes = receiptScanner.parseReceiptTextFallback(reconstructedText);
+    assert.equal(parsedFromBoxes.store.name, 'Tadicor Las Heras');
+    assert.equal(parsedFromBoxes.items.length, 2);
+    assert.equal(parsedFromBoxes.items[0].sku, '2120978');
+    assert.equal(parsedFromBoxes.items[0].unitPrice, 1299);
+    assert.equal(parsedFromBoxes.items[0].receiptUnits, 2);
+    assert.equal(parsedFromBoxes.items[1].sku, '91201');
+    assert.equal(parsedFromBoxes.items[1].unitPrice, 1490);
+    assert.equal(parsedFromBoxes.items[1].receiptUnits, 0.814);
+    assert.equal(parsedFromBoxes.items[1].discountAmount, 121.28);
+
+    // 2. parseMultiPageOcrPayload con corte Cencosud entre página 0 y página 1 + deduplicación
+    const hybridMulti = receiptScanner.parseMultiPageOcrPayload(
+      [
+        {
+          photoIndex: 0,
+          lines: [
+            { text: 'VEA 26 PALMARES OPEN', bbox: [20, 20, 320, 44] },
+            { text: 'MALL', bbox: [20, 48, 120, 70] },
+            { text: 'Lechuga Repollada S/E 1 Kg (10.50)', bbox: [20, 100, 390, 124] },
+            { text: '0,814x1,490.00 / 91201', bbox: [20, 130, 260, 154] },
+            { text: '1,212.86', bbox: [480, 131, 590, 155] },
+            { text: 'Tomate Redondo S/E 1 Kg (10.50)', bbox: [20, 170, 380, 194] }
+          ]
+        },
+        {
+          photoIndex: 1,
+          lines: [
+            { text: '1,136x3,290.00 / 49517', bbox: [20, 30, 260, 54] },
+            { text: '3,737.44', bbox: [480, 31, 590, 55] },
+            { text: 'ANSES', bbox: [20, 60, 105, 84] },
+            { text: '-373.75', bbox: [490, 61, 590, 85] },
+            { text: 'TOTAL', bbox: [20, 100, 110, 124] },
+            { text: '4,576.55', bbox: [475, 101, 590, 125] }
+          ]
+        }
+      ]
+    );
+    assert.equal(hybridMulti.store.name, 'Vea 26 Palmares Open Mall');
+    assert.equal(hybridMulti.items.length, 2);
+    assert.equal(hybridMulti.items[1].sku, '49517');
+    assert.equal(hybridMulti.items[1].unitPrice, 3290);
+    assert.equal(hybridMulti.items[1].discountAmount, 373.75);
+
+    // 3. Endpoint /api/v1/products/scan-receipt con ocrPages (ocria-nano-android) + guardia > 8 + manifest
+    const ocrPagesApiRes = await req(
+      '/api/v1/products/scan-receipt',
+      'POST',
+      {
+        ocrEngine: 'ocria-nano-android',
+        ocrPages: [{ photoIndex: 0, lines: scrambledBoxes }]
+      },
+      u1.token
+    );
+    assert.equal(ocrPagesApiRes.ok, true);
+    assert.equal(ocrPagesApiRes.provider, 'ocria-nano-android');
+    assert.equal(ocrPagesApiRes.ocrEngine, 'ocria-nano-android');
+    assert.equal(ocrPagesApiRes.items.length, 2);
+    assert.equal(ocrPagesApiRes.items[0].unitPrice, 1299);
+    assert.equal(ocrPagesApiRes.items[1].discountAmount, 121.28);
+
+    const tooManyOcrPagesRes = await fetch(`${baseUrl}/api/v1/products/scan-receipt`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${u1.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ocrPages: Array.from({ length: 9 }, (_, i) => ({ photoIndex: i, rawText: '3080288 COCACOLA 6390.00' }))
+      })
+    });
+    assert.equal(tooManyOcrPagesRes.status, 400);
+
+    const receiptManifestRes = await req('/api/v1/mobile/manifest', 'GET');
+    assert.equal(receiptManifestRes.receiptOcr?.supportsOcrPagesBbox, true);
+    assert.ok(Array.isArray(receiptManifestRes.receiptOcr?.recommendedModels));
+    assert.ok(receiptManifestRes.receiptOcr.recommendedModels.includes('det.onnx'));
+    assert.ok(receiptManifestRes.receiptOcr.recommendedModels.includes('rec_latin.onnx'));
+
     console.log('✓ Todos los tests de Fase 1, Fase 2, Herramientas, Vercel Serverless, Backups y SpiderWebAPI pasaron correctamente.');
   } finally {
     server.close();

@@ -381,6 +381,25 @@ async function runEndpointAudit() {
         'POST /api/products/scan-receipt Cencosud Vea failed'
       );
 
+      const ocrPagesCheck = await callApi('/api/products/scan-receipt', 'POST', {
+        ocrEngine: 'ocria-nano-android',
+        ocrPages: [{
+          photoIndex: 0,
+          lines: [
+            { text: '2120978 BUD.PA.CH.CCH160', bbox: [10, 40, 260, 64] },
+            { text: '2598.00', bbox: [420, 41, 520, 65] },
+            { text: 'PAMELA 2x1299.00x UN', bbox: [10, 72, 290, 96] }
+          ]
+        }]
+      }, t1);
+      expect(
+        ocrPagesCheck.status === 200 &&
+          ocrPagesCheck.data.provider === 'ocria-nano-android' &&
+          ocrPagesCheck.data.items.length === 1 &&
+          ocrPagesCheck.data.items[0].unitPrice === 1299,
+        'POST /api/products/scan-receipt ocrPages bbox failed'
+      );
+
       const delProd = await callApi(`/api/products/${pPriv.data.id}`, 'DELETE', null, t1);
       expect(delProd.status === 200, 'DELETE /api/products/:id failed');
     });

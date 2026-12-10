@@ -412,6 +412,7 @@ function initDb(customDataDir) {
   setCfgDefault.run('spider_ai_apikey', process.env.SPIDER_AI_APIKEY || '');
   setCfgDefault.run('gemini_apikey', process.env.GEMINI_API_KEY || '');
   setCfgDefault.run('gemini_model', process.env.GEMINI_MODEL || ai.DEFAULT_GEMINI_MODEL);
+  setCfgDefault.run('ocr_service_url', process.env.OCR_SERVICE_URL || '');
   setCfgDefault.run('setup_completed', isVercel ? '1' : '0');
 
   // En Vercel no existe almacenamiento local persistente: forzar modo remoto

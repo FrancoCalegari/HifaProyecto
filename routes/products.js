@@ -83,17 +83,27 @@ module.exports = async function handle(c) {
   if (apiPath === '/api/products/scan-receipt' && req.method === 'POST') {
     const body = await c.body();
     const images = Array.isArray(body.images) ? body.images : [];
+    const ocrPages = Array.isArray(body.ocrPages) ? body.ocrPages : [];
+    const ocrEngine = String(body.ocrEngine || '').trim();
+    const useAiRefinement = Boolean(body.useAiRefinement);
     const storeHint = String(body.storeHint || '').trim();
     const rawText = String(body.rawText || '').trim();
 
-    if (images.length === 0 && !rawText) {
-      return send(400, { error: 'Envía al menos una foto del ticket o pega el texto OCR.' });
+    if (images.length === 0 && ocrPages.length === 0 && !rawText) {
+      return send(400, { error: 'Envía al menos una foto, páginas OCR o texto del ticket.' });
     }
-    if (images.length > 8) {
-      return send(400, { error: 'Máximo 8 fotos por escaneo de ticket.' });
+    if (images.length > 8 || ocrPages.length > 8) {
+      return send(400, { error: 'Máximo 8 fotos/páginas por escaneo de ticket.' });
     }
 
-    const result = await ctx.analyzeReceiptWithAi({ images, storeHint, rawText });
+    const result = await ctx.analyzeReceiptWithAi({
+      images,
+      storeHint,
+      rawText,
+      ocrPages,
+      ocrEngine,
+      useAiRefinement
+    });
     const catalogRows = db
       .prepare(
         `SELECT * FROM products

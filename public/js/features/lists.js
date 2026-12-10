@@ -1,6 +1,7 @@
 import { api } from '../core/api.js';
 import { escapeHtml, formatMoney } from '../core/utils.js';
 import { fileToUploadedUrl, filesToUploadedMedia, fileToCompressedDataUrl } from '../core/upload.js';
+import { supportsClientOcr, runClientReceiptOcr } from '../core/receipt-ocr-client.js';
 
 /* ================= LISTAS Y COMPRAS + CATÁLOGO DE PRODUCTOS ================= */
 
@@ -1468,11 +1469,24 @@ Huevos. 3 maple"></textarea>
             <label for="receipt-store-hint">Comercio / Lugar (opcional)</label>
             <input type="text" id="receipt-store-hint" placeholder="Ej: Tadicor Las Heras (se detecta del ticket si es visible)">
           </div>
-          <div style="display:flex; gap:0.5rem; justify-content:flex-end; align-items:center;">
-            <button type="button" id="btn-analyze-receipt" class="btn btn-primary" data-action="analyze-receipt">
-              <i class="fa-solid fa-wand-magic-sparkles"></i> Analizar Ticket
-            </button>
+          <div class="field" style="margin:0;">
+            <label for="receipt-ocr-mode">Motor OCR</label>
+            <select id="receipt-ocr-mode">
+              <option value="auto">Automático (OCRia-nano local → respaldo servidor)</option>
+              <option value="local">Solo OCRia-nano en tu dispositivo</option>
+              <option value="cloud">Solo servidor (Gemini Visión / Parser)</option>
+            </select>
           </div>
+        </div>
+
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-top:0.65rem;">
+          <label style="display:flex; align-items:center; gap:0.4rem; font-size:0.86rem; cursor:pointer; margin:0;">
+            <input type="checkbox" id="receipt-ai-refine" checked>
+            Mejorar nombres abreviados con IA (solo texto, sin alterar precios)
+          </label>
+          <button type="button" id="btn-analyze-receipt" class="btn btn-primary" data-action="analyze-receipt">
+            <i class="fa-solid fa-wand-magic-sparkles"></i> Analizar Ticket
+          </button>
         </div>
 
         <details style="margin-top:0.65rem;">
@@ -2293,6 +2307,8 @@ const listsFeature = {
     'analyze-receipt': async ctx => {
       const rawText = document.getElementById('receipt-raw-text')?.value?.trim() || '';
       const storeHint = document.getElementById('receipt-store-hint')?.value?.trim() || '';
+      const ocrMode = document.getElementById('receipt-ocr-mode')?.value || 'auto';
+      const useAiRefinement = Boolean(document.getElementById('receipt-ai-refine')?.checked);
       const statusEl = document.getElementById('receipt-scan-status');
       const btn = document.getElementById('btn-analyze-receipt');
 
@@ -2309,53 +2325,101 @@ const listsFeature = {
       }
 
       try {
-        const totalChars = receiptPhotosQueue.reduce((acc, p) => acc + String(p.dataUrl || '').length, 0);
-        // Si supera ~3.4 MB base64, dividir en sub-lotes para respetar el límite serverless de Vercel
-        const useChunked = receiptPhotosQueue.length > 3 && totalChars > 3400000;
         let finalRes = null;
 
-        if (!useChunked) {
-          finalRes = await api('/api/products/scan-receipt', {
-            method: 'POST',
-            body: {
-              images: receiptPhotosQueue.map(p => ({ filename: p.filename, mimeType: p.mimeType, dataUrl: p.dataUrl })),
-              storeHint,
-              rawText
-            }
-          });
-        } else {
-          const allItems = [];
-          let detectedStore = { name: storeHint, address: '', date: '', time: '', total: 0 };
-          let usedProvider = 'gemini-vision-receipt';
-          for (let start = 0; start < receiptPhotosQueue.length; start += 3) {
-            const slice = receiptPhotosQueue.slice(start, start + 3);
-            if (statusEl) {
-              statusEl.textContent = `Analizando tramo ${Math.floor(start / 3) + 1} de ${Math.ceil(receiptPhotosQueue.length / 3)}...`;
-            }
-            const partRes = await api('/api/products/scan-receipt', {
-              method: 'POST',
-              body: {
-                images: slice.map(p => ({ filename: p.filename, mimeType: p.mimeType, dataUrl: p.dataUrl })),
-                storeHint: detectedStore.name || storeHint,
-                rawText: start === 0 ? rawText : ''
+        // Modo híbrido cliente-primero: intentar OCRia-nano en Web Worker si hay fotos y no es modo solo servidor
+        if (!rawText && receiptPhotosQueue.length > 0 && ocrMode !== 'cloud') {
+          if (supportsClientOcr()) {
+            const localOcr = await runClientReceiptOcr(receiptPhotosQueue, {
+              onProgress: msg => {
+                if (statusEl) statusEl.textContent = msg;
               }
             });
-            usedProvider = partRes.provider || usedProvider;
-            if (!detectedStore.name && partRes.store?.name) detectedStore = { ...detectedStore, ...partRes.store };
-            if (partRes.store?.total) detectedStore.total = partRes.store.total;
-            for (const item of partRes.items || []) {
-              const dup = allItems.find(
-                prev =>
-                  Math.abs(Number(prev.unitPrice || 0) - Number(item.unitPrice || 0)) < 0.02 &&
-                  ((prev.sku && item.sku && prev.sku === item.sku) ||
-                    normalizeSearchStr(prev.rawName || prev.name) === normalizeSearchStr(item.rawName || item.name))
-              );
-              if (!dup) {
-                allItems.push({ ...item, index: allItems.length });
+            const hasDetectedLines =
+              localOcr.ok &&
+              Array.isArray(localOcr.ocrPages) &&
+              localOcr.ocrPages.some(p => (p.lines?.length || 0) > 0);
+
+            if (hasDetectedLines) {
+              if (statusEl) statusEl.textContent = 'Reconstruyendo filas del ticket y cruzando catálogo...';
+              finalRes = await api('/api/products/scan-receipt', {
+                method: 'POST',
+                body: {
+                  ocrPages: localOcr.ocrPages,
+                  ocrEngine: 'ocria-nano-web',
+                  storeHint,
+                  useAiRefinement
+                }
+              });
+            } else if (ocrMode === 'local') {
+              const reasonMsg = localOcr.reason || 'no se detectaron líneas de texto';
+              if (statusEl) {
+                statusEl.className = 'text-danger';
+                statusEl.textContent = `OCRia-nano local no pudo procesar las fotos (${reasonMsg}). Cambia a modo Automático o pega el texto OCR.`;
+              }
+              return;
+            } else if (statusEl) {
+              statusEl.textContent = `OCR local no disponible (${localOcr.reason || 'sin texto'}), usando respaldo del servidor...`;
+            }
+          } else if (ocrMode === 'local') {
+            if (statusEl) {
+              statusEl.className = 'text-danger';
+              statusEl.textContent = 'Este navegador no soporta Worker/WASM/OffscreenCanvas para OCR local. Usa modo Automático o Servidor.';
+            }
+            return;
+          }
+        }
+
+        if (!finalRes) {
+          const totalChars = receiptPhotosQueue.reduce((acc, p) => acc + String(p.dataUrl || '').length, 0);
+          // Si supera ~3.4 MB base64, dividir en sub-lotes para respetar el límite serverless de Vercel
+          const useChunked = receiptPhotosQueue.length > 3 && totalChars > 3400000;
+
+          if (!useChunked) {
+            finalRes = await api('/api/products/scan-receipt', {
+              method: 'POST',
+              body: {
+                images: receiptPhotosQueue.map(p => ({ filename: p.filename, mimeType: p.mimeType, dataUrl: p.dataUrl })),
+                storeHint,
+                rawText,
+                useAiRefinement
+              }
+            });
+          } else {
+            const allItems = [];
+            let detectedStore = { name: storeHint, address: '', date: '', time: '', total: 0 };
+            let usedProvider = 'gemini-vision-receipt';
+            for (let start = 0; start < receiptPhotosQueue.length; start += 3) {
+              const slice = receiptPhotosQueue.slice(start, start + 3);
+              if (statusEl) {
+                statusEl.textContent = `Analizando tramo ${Math.floor(start / 3) + 1} de ${Math.ceil(receiptPhotosQueue.length / 3)}...`;
+              }
+              const partRes = await api('/api/products/scan-receipt', {
+                method: 'POST',
+                body: {
+                  images: slice.map(p => ({ filename: p.filename, mimeType: p.mimeType, dataUrl: p.dataUrl })),
+                  storeHint: detectedStore.name || storeHint,
+                  rawText: start === 0 ? rawText : '',
+                  useAiRefinement
+                }
+              });
+              usedProvider = partRes.provider || usedProvider;
+              if (!detectedStore.name && partRes.store?.name) detectedStore = { ...detectedStore, ...partRes.store };
+              if (partRes.store?.total) detectedStore.total = partRes.store.total;
+              for (const item of partRes.items || []) {
+                const dup = allItems.find(
+                  prev =>
+                    Math.abs(Number(prev.unitPrice || 0) - Number(item.unitPrice || 0)) < 0.02 &&
+                    ((prev.sku && item.sku && prev.sku === item.sku) ||
+                      normalizeSearchStr(prev.rawName || prev.name) === normalizeSearchStr(item.rawName || item.name))
+                );
+                if (!dup) {
+                  allItems.push({ ...item, index: allItems.length });
+                }
               }
             }
+            finalRes = { ok: true, provider: usedProvider, store: detectedStore, items: allItems };
           }
-          finalRes = { ok: true, provider: usedProvider, store: detectedStore, items: allItems };
         }
 
         receiptScanPreview = finalRes;
