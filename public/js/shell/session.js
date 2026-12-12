@@ -84,6 +84,24 @@ export function showAuthView() {
   const inviteBanner = document.getElementById('invite-banner');
   if (inviteBanner) inviteBanner.hidden = !hasPairInvite;
   if (hasPairInvite) setAuthPanel('register');
+
+  // Consultar última versión APK publicada para habilitar descarga directa en landing
+  const dlBtn = document.getElementById('btn-landing-download-apk');
+  if (dlBtn) {
+    api('/api/mobile/version')
+      .then(res => {
+        if (res?.latest?.apkUrl) {
+          const span = dlBtn.querySelector('span');
+          if (span) span.textContent = `Descargar APK v${res.latest.versionName}`;
+          dlBtn.hidden = false;
+        } else {
+          dlBtn.hidden = true;
+        }
+      })
+      .catch(() => {
+        dlBtn.hidden = true;
+      });
+  }
 }
 
 export function showAppShell() {

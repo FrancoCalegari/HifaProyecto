@@ -8,6 +8,16 @@ const {
   buildAndroidExportPayload,
   buildAndroidMarkdownGuide
 } = require('../lib/android-export');
+const {
+  getConfiguredGithubRepo,
+  normalizeGithubRepo,
+  getLatestRelease,
+  listReleases,
+  upsertRelease,
+  updateReleaseById,
+  deleteReleaseById,
+  syncReleaseFromGithub
+} = require('../lib/mobile-updates');
 const { safeJson } = require('../lib/helpers');
 const { seedDemoCouple } = require('../lib/demo-seed');
 const {
@@ -53,7 +63,13 @@ module.exports = async function handle(c) {
         isVercel: process.env.VERCEL === '1',
         dataDir: ctx.dataDir
       },
-      productsEconomy: getAdminProductsEconomy(db)
+      productsEconomy: getAdminProductsEconomy(db),
+      mobileUpdates: {
+        githubRepo: getConfiguredGithubRepo(config),
+        hasReleaseToken: Boolean(process.env.MOBILE_RELEASE_TOKEN || config.mobile_release_token),
+        latest: getLatestRelease(db),
+        releases: listReleases(db)
+      }
     });
   }
 
@@ -211,7 +227,10 @@ module.exports = async function handle(c) {
 
   // 12. Exportar información de conexión y especificación para App Android
   if (apiPath === '/api/admin/android-export' && req.method === 'GET') {
-    const jsonSpec = buildAndroidExportPayload();
+    const cfg = getConfig();
+    const latestRelease = getLatestRelease(db);
+    const githubRepo = getConfiguredGithubRepo(cfg);
+    const jsonSpec = buildAndroidExportPayload(undefined, { latestRelease, githubRepo });
     const markdownGuide = buildAndroidMarkdownGuide();
     return send(200, {
       ok: true,
@@ -219,6 +238,106 @@ module.exports = async function handle(c) {
       logoUrl: jsonSpec.app.logoUrl,
       json: jsonSpec,
       markdown: markdownGuide
+    });
+  }
+
+  // 12b. Gestión de Versiones y Actualizaciones OTA para App Android
+  if (apiPath === '/api/admin/mobile/releases' && req.method === 'GET') {
+    const cfg = getConfig();
+    return send(200, {
+      ok: true,
+      githubRepo: getConfiguredGithubRepo(cfg),
+      hasReleaseToken: Boolean(process.env.MOBILE_RELEASE_TOKEN || cfg.mobile_release_token),
+      latest: getLatestRelease(db),
+      releases: listReleases(db)
+    });
+  }
+
+  if (apiPath === '/api/admin/mobile/settings' && req.method === 'PUT') {
+    const body = await c.body();
+    const updates = {};
+    if (body?.githubRepo !== undefined) {
+      updates.mobile_github_repo = normalizeGithubRepo(body.githubRepo);
+    }
+    if (body?.releaseToken !== undefined && String(body.releaseToken).trim() !== '') {
+      updates.mobile_release_token = String(body.releaseToken).trim();
+    }
+    const nextCfg = updateConfig(updates);
+    return send(200, {
+      ok: true,
+      githubRepo: getConfiguredGithubRepo(nextCfg),
+      hasReleaseToken: Boolean(process.env.MOBILE_RELEASE_TOKEN || nextCfg.mobile_release_token)
+    });
+  }
+
+  if (apiPath === '/api/admin/mobile/releases' && req.method === 'POST') {
+    const body = await c.body();
+    try {
+      if (body?.githubRepo) {
+        updateConfig({ mobile_github_repo: normalizeGithubRepo(body.githubRepo) });
+      }
+      const release = upsertRelease(db, { ...(body || {}), source: body?.source || 'admin' });
+      return send(201, {
+        ok: true,
+        release,
+        latest: getLatestRelease(db),
+        releases: listReleases(db)
+      });
+    } catch (err) {
+      return send(400, { error: err.message });
+    }
+  }
+
+  if (apiPath === '/api/admin/mobile/releases/sync-github' && req.method === 'POST') {
+    const body = await c.body();
+    const cfg = getConfig();
+    const targetRepo = body?.githubRepo ? normalizeGithubRepo(body.githubRepo) : getConfiguredGithubRepo(cfg);
+    if (body?.githubRepo) {
+      updateConfig({ mobile_github_repo: targetRepo });
+    }
+    try {
+      const synced = await syncReleaseFromGithub(db, targetRepo, {
+        channel: body?.channel || 'stable',
+        versionCodeOverride: body?.versionCode
+      });
+      return send(200, {
+        ok: true,
+        ...synced,
+        latest: getLatestRelease(db),
+        releases: listReleases(db)
+      });
+    } catch (err) {
+      return send(400, { error: err.message });
+    }
+  }
+
+  const adminMobileMatch = apiPath.match(/^\/api\/admin\/mobile\/releases\/(\d+)$/);
+  if (adminMobileMatch && (req.method === 'PATCH' || req.method === 'PUT')) {
+    const id = Number(adminMobileMatch[1]);
+    const body = await c.body();
+    try {
+      const release = updateReleaseById(db, id, body || {});
+      if (!release) return send(404, { error: 'Versión móvil no encontrada.' });
+      return send(200, {
+        ok: true,
+        release,
+        latest: getLatestRelease(db),
+        releases: listReleases(db)
+      });
+    } catch (err) {
+      return send(400, { error: err.message });
+    }
+  }
+
+  if (adminMobileMatch && req.method === 'DELETE') {
+    const id = Number(adminMobileMatch[1]);
+    const deleted = deleteReleaseById(db, id);
+    if (!deleted) return send(404, { error: 'Versión móvil no encontrada.' });
+    return send(200, {
+      ok: true,
+      id,
+      latest: getLatestRelease(db),
+      releases: listReleases(db)
     });
   }
 

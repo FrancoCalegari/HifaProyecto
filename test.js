@@ -2018,6 +2018,130 @@ Jabón de manos`;
     assert.equal(measExported.products[0].measure_value, 1);
     assert.equal(measExported.products[0].measure_unit, 'kg');
 
+    // ==================== TESTS: ACTUALIZACIONES OTA APP ANDROID ====================
+    const vEmpty = await req('/api/v1/mobile/version?currentVersionCode=10&currentVersionName=1.0.0', 'GET');
+    assert.equal(vEmpty.ok, true);
+    assert.equal(vEmpty.githubRepo, 'FrancoCalegari/HIfa-Couple-App');
+    assert.equal(vEmpty.latest, null);
+    assert.equal(vEmpty.updateAvailable, false);
+
+    // Configurar token secreto de webhook CI/CD como admin
+    const adminLoginOta = await req('/api/auth/login', 'POST', {
+      email: process.env.ADMIN_EMAIL || 'admin@hifa.saas',
+      password: process.env.ADMIN_PASSWORD || 'admin123'
+    });
+    assert.ok(adminLoginOta.token);
+
+    const otaSecret = 'test-mobile-ota-secret-2026';
+    const otaSettingsRes = await req(
+      '/api/admin/mobile/settings',
+      'PUT',
+      { githubRepo: 'https://github.com/FrancoCalegari/HIfa-Couple-App.git', releaseToken: otaSecret },
+      adminLoginOta.token
+    );
+    assert.equal(otaSettingsRes.ok, true);
+    assert.equal(otaSettingsRes.githubRepo, 'FrancoCalegari/HIfa-Couple-App');
+    assert.equal(otaSettingsRes.hasReleaseToken, true);
+
+    // Sin token o token incorrecto debe rechazar publicación webhook (401/403)
+    const unauthPub = await fetch(`${baseUrl}/api/v1/mobile/releases/publish`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer wrong-token' },
+      body: JSON.stringify({
+        versionCode: 12,
+        versionName: '1.2.0',
+        apkUrl: 'https://github.com/FrancoCalegari/HIfa-Couple-App/releases/download/v1.2.0/app.apk'
+      })
+    });
+    assert.equal(unauthPub.status, 401);
+
+    const userPub = await fetch(`${baseUrl}/api/v1/mobile/releases/publish`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${u1.token}` },
+      body: JSON.stringify({
+        versionCode: 12,
+        versionName: '1.2.0',
+        apkUrl: 'https://github.com/FrancoCalegari/HIfa-Couple-App/releases/download/v1.2.0/app.apk'
+      })
+    });
+    assert.equal(userPub.status, 403);
+
+    // Publicar versión 12 vía webhook con token válido
+    const pub12 = await req(
+      '/api/v1/mobile/releases/publish',
+      'POST',
+      {
+        versionCode: 12,
+        versionName: '1.2.0',
+        apkUrl: 'https://github.com/FrancoCalegari/HIfa-Couple-App/releases/download/v1.2.0/hifa-parejas-v1.2.0.apk',
+        sizeBytes: 21500000,
+        sha256: 'a'.repeat(64),
+        changelog: 'Primera versión estable'
+      },
+      otaSecret
+    );
+    assert.equal(pub12.ok, true);
+    assert.equal(pub12.release.versionCode, 12);
+    assert.equal(pub12.release.source, 'github-actions');
+
+    // Publicar versión 15 vía admin con minSupportedVersionCode=13 y mandatory=true
+    const pub15 = await req(
+      '/api/admin/mobile/releases',
+      'POST',
+      {
+        versionCode: 15,
+        versionName: '1.3.0',
+        minSupportedVersionCode: 13,
+        mandatory: true,
+        apkUrl: 'https://github.com/FrancoCalegari/HIfa-Couple-App/releases/download/v1.3.0/hifa-parejas-v1.3.0.apk',
+        sizeBytes: 24891204,
+        sha256: 'b'.repeat(64),
+        changelog: 'Escaneo OCR y separación de medidas'
+      },
+      adminLoginOta.token
+    );
+    assert.equal(pub15.ok, true);
+    assert.equal(pub15.latest.versionCode, 15);
+
+    // Cliente en build 10 -> debe detectar actualización disponible y obligatoria
+    const checkOld = await req('/api/v1/mobile/version?currentVersionCode=10&currentVersionName=1.1.0', 'GET');
+    assert.equal(checkOld.updateAvailable, true);
+    assert.equal(checkOld.forceUpdate, true);
+    assert.equal(checkOld.latest.versionCode, 15);
+    assert.equal(checkOld.latest.versionName, '1.3.0');
+
+    // Cliente ya actualizado en build 15 -> updateAvailable=false
+    const checkCurrent = await req('/api/v1/mobile/version?currentVersionCode=15&currentVersionName=1.3.0', 'GET');
+    assert.equal(checkCurrent.updateAvailable, false);
+    assert.equal(checkCurrent.forceUpdate, false);
+
+    // Manifest móvil debe exponer bloque appUpdate con latest
+    const manifestOta = await req('/api/v1/mobile/manifest', 'GET');
+    assert.equal(manifestOta.app.githubRepo, 'FrancoCalegari/HIfa-Couple-App');
+    assert.equal(manifestOta.appUpdate.latest.versionCode, 15);
+
+    // Endpoint de descarga responde 302 hacia el APK e incrementa downloadsCount
+    const dlResp = await fetch(`${baseUrl}/api/v1/mobile/download`, { redirect: 'manual' });
+    assert.equal(dlResp.status, 302);
+    assert.equal(
+      dlResp.headers.get('location'),
+      'https://github.com/FrancoCalegari/HIfa-Couple-App/releases/download/v1.3.0/hifa-parejas-v1.3.0.apk'
+    );
+    const afterDl = await req('/api/v1/mobile/version?currentVersionCode=12', 'GET');
+    assert.equal(afterDl.latest.downloadsCount, 1);
+
+    // Rollback: desactivar build 15 vuelve automáticamente a servir build 12
+    const rollbackRes = await req(
+      `/api/admin/mobile/releases/${pub15.release.id}`,
+      'PATCH',
+      { isActive: false },
+      adminLoginOta.token
+    );
+    assert.equal(rollbackRes.latest.versionCode, 12);
+    const checkAfterRollback = await req('/api/v1/mobile/version?currentVersionCode=10', 'GET');
+    assert.equal(checkAfterRollback.latest.versionCode, 12);
+    assert.equal(checkAfterRollback.forceUpdate, false);
+
     console.log('✓ Todos los tests de Fase 1, Fase 2, Herramientas, Vercel Serverless, Backups y SpiderWebAPI pasaron correctamente.');
   } finally {
     server.close();

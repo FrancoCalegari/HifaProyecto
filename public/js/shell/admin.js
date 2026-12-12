@@ -256,9 +256,76 @@ function setAdminTab(tabName) {
   });
 }
 
+function formatBytesLabel(bytes) {
+  const n = Number(bytes || 0);
+  if (!Number.isFinite(n) || n <= 0) return '—';
+  if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  if (n >= 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${n} B`;
+}
+
+function renderMobileReleasesRows(releases = []) {
+  if (!Array.isArray(releases) || releases.length === 0) {
+    return '<p class="text-muted" style="margin:0;">Aún no hay versiones APK registradas. Sincroniza desde GitHub o publica una manualmente.</p>';
+  }
+  return `
+    <div class="table-wrapper" style="max-block-size:280px;">
+      <table style="width:100%; border-collapse:collapse; font-size:0.86rem;">
+        <thead>
+          <tr style="border-bottom:1px solid var(--border); text-align:left;">
+            <th style="padding:0.45rem;">Versión</th>
+            <th style="padding:0.45rem;">Canal / Estado</th>
+            <th style="padding:0.45rem;">Tamaño / Descargas</th>
+            <th style="padding:0.45rem;">Origen</th>
+            <th style="padding:0.45rem; text-align:right;">Acciones</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${releases
+            .map(
+              r => `
+            <tr style="border-bottom:1px solid var(--border); ${r.isActive ? '' : 'opacity:0.6;'}">
+              <td style="padding:0.45rem;">
+                <strong>v${escapeHtml(r.versionName)}</strong> <small class="text-muted">(build ${Number(r.versionCode)})</small>
+                ${r.mandatory ? '<span class="badge badge-danger">Obligatoria</span>' : ''}
+                ${r.minSupportedVersionCode > 1 ? `<br><small class="text-muted">Mín. build: ${Number(r.minSupportedVersionCode)}</small>` : ''}
+                ${r.sha256 ? `<br><small class="text-muted" title="${escapeHtml(r.sha256)}">SHA-256: <code>${escapeHtml(r.sha256.slice(0, 12))}…</code></small>` : ''}
+              </td>
+              <td style="padding:0.45rem;">
+                <span class="badge">${escapeHtml(r.channel)}</span>
+                <span class="badge ${r.isActive ? 'badge-success' : ''}">${r.isActive ? 'Activa' : 'Inactiva'}</span>
+              </td>
+              <td style="padding:0.45rem;">
+                <span>${formatBytesLabel(r.sizeBytes)}</span><br>
+                <small class="text-muted">${Number(r.downloadsCount || 0)} descargas</small>
+              </td>
+              <td style="padding:0.45rem;">
+                <code>${escapeHtml(r.source || 'manual')}</code><br>
+                <a href="${escapeHtml(r.apkUrl)}" target="_blank" rel="noopener noreferrer" style="font-size:0.78rem;">Ver APK</a>
+              </td>
+              <td style="padding:0.45rem; text-align:right; white-space:nowrap;">
+                <button type="button" class="btn btn-sm" data-mobile-toggle="${r.id}" data-active="${r.isActive ? '1' : '0'}" title="${r.isActive ? 'Desactivar (rollback)' : 'Reactivar versión'}">
+                  <i class="fa-solid ${r.isActive ? 'fa-pause' : 'fa-play'}"></i>
+                </button>
+                <button type="button" class="btn btn-sm btn-danger" data-mobile-delete="${r.id}" title="Eliminar versión">
+                  <i class="fa-solid fa-trash-can"></i>
+                </button>
+              </td>
+            </tr>`
+            )
+            .join('')}
+        </tbody>
+      </table>
+    </div>
+  `;
+}
+
 function renderAdminDashboard(container, data) {
-  const { config, stats, users, cloudSync, backups = [], productsEconomy } = data;
+  const { config, stats, users, cloudSync, backups = [], productsEconomy, mobileUpdates = {} } = data;
   const prodSummary = productsEconomy?.summary || {};
+  const mobileLatest = mobileUpdates?.latest || null;
+  const mobileReleases = Array.isArray(mobileUpdates?.releases) ? mobileUpdates.releases : [];
+  const mobileRepo = mobileUpdates?.githubRepo || 'FrancoCalegari/HIfa-Couple-App';
 
   container.innerHTML = `
     <div style="display:flex; flex-direction:column; gap:1rem; max-width:1180px; margin: 1rem auto; padding: 0 1rem;">
@@ -373,6 +440,86 @@ function renderAdminDashboard(container, data) {
                 <i class="fa-solid fa-image"></i> Descargar Logo
               </a>
             </div>
+          </div>
+        </section>
+
+        <!-- Actualizaciones App Android (OTA y GitHub Releases) -->
+        <section class="card" style="border-left: 4px solid #8b5cf6;">
+          <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:0.75rem;">
+            <div>
+              <h2 style="margin:0;"><i class="fa-solid fa-mobile-screen-button" style="color:#8b5cf6;"></i> Actualizaciones App Android (OTA)</h2>
+              <p class="text-muted" style="margin:0.25rem 0 0 0;">
+                Repo Android: <a href="https://github.com/${escapeHtml(mobileRepo)}" target="_blank" rel="noopener noreferrer"><code>${escapeHtml(mobileRepo)}</code></a>
+                · Estado: <strong id="adm-mobile-latest-label">${mobileLatest ? `v${escapeHtml(mobileLatest.versionName)} (build ${Number(mobileLatest.versionCode)})` : 'Sin APK publicado'}</strong>
+              </p>
+            </div>
+            <div style="display:flex; gap:0.45rem; flex-wrap:wrap; align-items:center;">
+              <button type="button" class="btn btn-sm btn-primary" id="btn-mobile-sync-github">
+                <i class="fa-brands fa-github"></i> Sincronizar Release de GitHub
+              </button>
+              <a class="btn btn-sm" href="/api/v1/mobile/version" target="_blank" rel="noopener noreferrer">
+                <i class="fa-solid fa-code"></i> Ver JSON OTA
+              </a>
+            </div>
+          </div>
+
+          <div class="grid-2" style="margin-top:0.85rem; gap:0.75rem;">
+            <div class="field" style="margin:0;">
+              <label for="adm-mobile-github-repo">Repositorio GitHub App Android (owner/repo)</label>
+              <input type="text" id="adm-mobile-github-repo" value="${escapeHtml(mobileRepo)}" placeholder="FrancoCalegari/HIfa-Couple-App">
+            </div>
+            <div class="field" style="margin:0;">
+              <label for="adm-mobile-release-token">Token secreto webhook CI/CD ${mobileUpdates?.hasReleaseToken ? '<span class="badge badge-success">Configurado</span>' : '<span class="badge">Sin token</span>'}</label>
+              <div style="display:flex; gap:0.4rem;">
+                <input type="password" id="adm-mobile-release-token" value="" placeholder="Dejar vacío para conservar el actual" style="margin:0;">
+                <button type="button" class="btn btn-sm" id="btn-mobile-save-settings" style="white-space:nowrap;">Guardar</button>
+              </div>
+            </div>
+          </div>
+
+          <details style="margin-top:0.85rem;">
+            <summary style="cursor:pointer; font-weight:600; color:var(--brand);"><i class="fa-solid fa-upload"></i> Publicar / registrar nueva versión APK manualmente</summary>
+            <form id="form-admin-mobile-release" style="margin-top:0.65rem; display:flex; flex-direction:column; gap:0.6rem;">
+              <div class="grid-3">
+                <div class="field" style="margin:0;">
+                  <label for="adm-rel-version-name">Versión SemVer *</label>
+                  <input type="text" id="adm-rel-version-name" name="versionName" placeholder="Ej: 1.3.0" required>
+                </div>
+                <div class="field" style="margin:0;">
+                  <label for="adm-rel-version-code">versionCode (build) *</label>
+                  <input type="number" id="adm-rel-version-code" name="versionCode" min="1" step="1" placeholder="Ej: 15" required>
+                </div>
+                <div class="field" style="margin:0;">
+                  <label for="adm-rel-min-code">Mínimo compatible</label>
+                  <input type="number" id="adm-rel-min-code" name="minSupportedVersionCode" min="1" step="1" value="1">
+                </div>
+              </div>
+              <div class="grid-2">
+                <div class="field" style="margin:0;">
+                  <label for="adm-rel-apk-url">URL HTTPS directa del APK *</label>
+                  <input type="url" id="adm-rel-apk-url" name="apkUrl" placeholder="https://github.com/FrancoCalegari/HIfa-Couple-App/releases/download/..." required>
+                </div>
+                <div class="field" style="margin:0;">
+                  <label for="adm-rel-sha256">SHA-256 (opcional, 64 hex)</label>
+                  <input type="text" id="adm-rel-sha256" name="sha256" placeholder="Opcional para validar integridad en Android">
+                </div>
+              </div>
+              <div class="field" style="margin:0;">
+                <label for="adm-rel-changelog">Notas de la versión (Changelog)</label>
+                <textarea id="adm-rel-changelog" name="changelog" rows="2" placeholder="- Mejoras en escaneo de tickets y rendimiento..."></textarea>
+              </div>
+              <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem;">
+                <label style="display:flex; align-items:center; gap:0.4rem; cursor:pointer; margin:0;">
+                  <input type="checkbox" id="adm-rel-mandatory" name="mandatory" value="1">
+                  <span>Actualización obligatoria (bloquea uso hasta actualizar)</span>
+                </label>
+                <button type="submit" class="btn btn-sm btn-primary"><i class="fa-solid fa-rocket"></i> Publicar Versión</button>
+              </div>
+            </form>
+          </details>
+
+          <div id="admin-mobile-releases-list" style="margin-top:0.85rem;">
+            ${renderMobileReleasesRows(mobileReleases)}
           </div>
         </section>
 
@@ -926,6 +1073,113 @@ function renderAdminDashboard(container, data) {
       showStatus(err.message, true);
     } finally {
       if (btn) btn.disabled = false;
+    }
+  });
+
+  const refreshMobileReleasesUI = nextData => {
+    const labelEl = document.getElementById('adm-mobile-latest-label');
+    if (labelEl) {
+      const latest = nextData?.latest;
+      labelEl.textContent = latest
+        ? `v${latest.versionName} (build ${Number(latest.versionCode)})`
+        : 'Sin APK publicado';
+    }
+    const listEl = document.getElementById('admin-mobile-releases-list');
+    if (listEl) {
+      listEl.innerHTML = renderMobileReleasesRows(nextData?.releases || []);
+    }
+  };
+
+  document.getElementById('btn-mobile-save-settings')?.addEventListener('click', async () => {
+    const repo = document.getElementById('adm-mobile-github-repo')?.value?.trim() || '';
+    const token = document.getElementById('adm-mobile-release-token')?.value?.trim() || '';
+    try {
+      await api('/api/admin/mobile/settings', {
+        method: 'PUT',
+        body: { githubRepo: repo, releaseToken: token }
+      });
+      if (document.getElementById('adm-mobile-release-token')) {
+        document.getElementById('adm-mobile-release-token').value = '';
+      }
+      showStatus('Configuración OTA de Android guardada.');
+      await renderAdminView();
+    } catch (err) {
+      showStatus(err.message, true);
+    }
+  });
+
+  document.getElementById('btn-mobile-sync-github')?.addEventListener('click', async () => {
+    const btn = document.getElementById('btn-mobile-sync-github');
+    const repo = document.getElementById('adm-mobile-github-repo')?.value?.trim() || '';
+    if (btn) btn.disabled = true;
+    try {
+      const res = await api('/api/admin/mobile/releases/sync-github', {
+        method: 'POST',
+        body: { githubRepo: repo }
+      });
+      refreshMobileReleasesUI(res);
+      showStatus(`Sincronizado v${res.release?.versionName} (build ${res.release?.versionCode}) desde GitHub.`);
+    } catch (err) {
+      showStatus(err.message, true);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  });
+
+  document.getElementById('form-admin-mobile-release')?.addEventListener('submit', async e => {
+    e.preventDefault();
+    const form = e.target;
+    try {
+      const res = await api('/api/admin/mobile/releases', {
+        method: 'POST',
+        body: {
+          githubRepo: document.getElementById('adm-mobile-github-repo')?.value?.trim() || '',
+          versionName: form.versionName.value.trim(),
+          versionCode: Number(form.versionCode.value),
+          minSupportedVersionCode: Number(form.minSupportedVersionCode.value || 1),
+          apkUrl: form.apkUrl.value.trim(),
+          sha256: form.sha256.value.trim(),
+          changelog: form.changelog.value.trim(),
+          mandatory: Boolean(document.getElementById('adm-rel-mandatory')?.checked)
+        }
+      });
+      form.reset();
+      refreshMobileReleasesUI(res);
+      showStatus(`Versión v${res.release?.versionName} publicada.`);
+    } catch (err) {
+      showStatus(err.message, true);
+    }
+  });
+
+  document.getElementById('admin-mobile-releases-list')?.addEventListener('click', async e => {
+    const toggleBtn = e.target.closest('[data-mobile-toggle]');
+    if (toggleBtn) {
+      const id = Number(toggleBtn.dataset.mobileToggle);
+      const nextActive = toggleBtn.dataset.active !== '1';
+      try {
+        const res = await api(`/api/admin/mobile/releases/${id}`, {
+          method: 'PATCH',
+          body: { isActive: nextActive }
+        });
+        refreshMobileReleasesUI(res);
+        showStatus(nextActive ? 'Versión activada.' : 'Versión desactivada (rollback aplicado).');
+      } catch (err) {
+        showStatus(err.message, true);
+      }
+      return;
+    }
+
+    const delBtn = e.target.closest('[data-mobile-delete]');
+    if (delBtn) {
+      const id = Number(delBtn.dataset.mobileDelete);
+      if (!confirm('¿Eliminar esta versión del historial OTA?')) return;
+      try {
+        const res = await api(`/api/admin/mobile/releases/${id}`, { method: 'DELETE' });
+        refreshMobileReleasesUI(res);
+        showStatus('Versión eliminada.');
+      } catch (err) {
+        showStatus(err.message, true);
+      }
     }
   });
 

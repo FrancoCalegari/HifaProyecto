@@ -102,6 +102,9 @@ class AuthInterceptor(private val tokenProvider: () -> String?) : Interceptor {
 | Método | Ruta | Auth | Descripción |
 |---|---|---|---|
 | `GET` | `/api/v1/mobile/manifest` | Público | Metadatos de conexión, URL y endpoints para cliente Android |
+| `GET` | `/api/v1/mobile/version` | Público | Consultar última versión APK disponible, changelog, SHA-256 y `forceUpdate` |
+| `GET` | `/api/v1/mobile/download` | Público | Redirección `302` al APK publicado más reciente (evita límite de payload de Vercel) |
+| `POST` | `/api/v1/mobile/releases/publish` | `Bearer MOBILE_RELEASE_TOKEN` o Admin | Publicar metadata de nueva release desde GitHub Actions |
 | `GET` | `/api/v1/setup` | Público | Estado básico de configuración del sistema |
 
 ### coupleAndProfile
@@ -457,3 +460,218 @@ En `/api/v1/products`, `/api/v1/lists/:id/items`, `/api/v1/list-items/:id`, `/ap
 - `measure_value` / `measureValue`: `Double?` numérico positivo (ej. `500`, `1.5`, `250`). `null` si no aplica.
 - `measure_unit` / `measureUnit`: `"g" | "kg" | "ml" | "L" | "cc" | "un" | ""` (normalizado en backend).
 - Cuando un ítem de lista se vincula a un producto sin especificar contenido propio, hereda automáticamente `measure_value` y `measure_unit` del producto.
+
+---
+
+## 7. Actualizaciones In-App (OTA) para `HIfa-Couple-App`
+
+Repositorio oficial de la app Android: **`https://github.com/FrancoCalegari/HIfa-Couple-App`**
+
+Para evitar el límite de payload de **Vercel Serverless (~4.5 MB)** al distribuir archivos `.apk` (15–60 MB), el backend almacena y expone los **metadatos de versión** y una URL estable de redirección `302` hacia el asset publicado en **GitHub Releases**.
+
+### 7.1 Endpoints OTA en el Backend
+
+| Método | Ruta | Auth | Descripción |
+|---|---|---|---|
+| `GET` | `/api/v1/mobile/version?currentVersionCode=12&currentVersionName=1.2.0&channel=stable` | Público | Compara contra la última release activa y devuelve `updateAvailable`, `forceUpdate`, `latest` (`apkUrl`, `sha256`, `sizeBytes`, `changelog`) y `downloadEndpoint`. |
+| `GET` | `/api/v1/mobile/download?channel=stable` | Público | Incrementa contador de descargas y responde `302 Found` (`Location: <latest.apkUrl>`) al CDN de GitHub Releases. |
+| `POST` | `/api/v1/mobile/releases/publish` | `Authorization: Bearer <MOBILE_RELEASE_TOKEN>` o sesión Admin | Webhook llamado por GitHub Actions al finalizar el build del APK firmado. |
+| `POST` | `/api/admin/mobile/releases/sync-github` | Admin (Web) | Sincroniza manualmente la última release publicada en `FrancoCalegari/HIfa-Couple-App`. |
+
+Ejemplo de respuesta de `GET /api/v1/mobile/version?currentVersionCode=12&currentVersionName=1.2.0`:
+
+```json
+{
+  "ok": true,
+  "packageName": "com.hifa.parejas",
+  "repositoryUrl": "https://github.com/FrancoCalegari/HIfa-Couple-App",
+  "githubRepo": "FrancoCalegari/HIfa-Couple-App",
+  "channel": "stable",
+  "currentVersionCode": 12,
+  "currentVersionName": "1.2.0",
+  "latest": {
+    "id": 1,
+    "platform": "android",
+    "channel": "stable",
+    "versionCode": 15,
+    "versionName": "1.3.0",
+    "minSupportedVersionCode": 10,
+    "mandatory": false,
+    "apkUrl": "https://github.com/FrancoCalegari/HIfa-Couple-App/releases/download/v1.3.0/hifa-parejas-v1.3.0.apk",
+    "fileName": "hifa-parejas-v1.3.0.apk",
+    "sizeBytes": 24891204,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "changelog": "- Escaneo de tickets y mejoras generales.",
+    "source": "github-actions",
+    "isActive": true,
+    "downloadsCount": 0,
+    "publishedAt": "2026-12-12T01:00:00.000Z"
+  },
+  "updateAvailable": true,
+  "forceUpdate": false,
+  "downloadEndpoint": "https://hifa-proyecto.vercel.app/api/v1/mobile/download?channel=stable"
+}
+```
+
+> [!IMPORTANT]
+> `forceUpdate` será `true` cuando `latest.mandatory == true` **o** cuando `currentVersionCode < latest.minSupportedVersionCode`.
+
+---
+
+### 7.2 Configuración en Android Studio (`HIfa-Couple-App`)
+
+#### 1. `AndroidManifest.xml` y `res/xml/file_paths.xml`
+Permite descargar el APK en `cacheDir/updates/` (sin pedir permisos de almacenamiento externo) y abrir el instalador del sistema:
+
+```xml
+<!-- app/src/main/AndroidManifest.xml -->
+<uses-permission android:name="android.permission.INTERNET" />
+<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+<application ...>
+    <provider
+        android:name="androidx.core.content.FileProvider"
+        android:authorities="${applicationId}.fileprovider"
+        android:exported="false"
+        android:grantUriPermissions="true">
+        <meta-data
+            android:name="android.support.FILE_PROVIDER_PATHS"
+            android:resource="@xml/file_paths" />
+    </provider>
+</application>
+```
+
+```xml
+<!-- app/src/main/res/xml/file_paths.xml -->
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <cache-path name="apk_updates" path="updates/" />
+</paths>
+```
+
+#### 2. `app/build.gradle.kts` (soporte para CI/CD y firma consistente)
+> **Importante:** Todas las actualizaciones APK deben firmarse con la **misma Keystore (`.jks`)** que la app instalada en el teléfono; si cambia la firma, Android rechazará la actualización.
+
+```kotlin
+android {
+    defaultConfig {
+        applicationId = "com.hifa.parejas"
+        val ciVersionCode = (project.findProperty("versionCode") as? String)?.toIntOrNull()
+        val ciVersionName = (project.findProperty("versionName") as? String)?.takeIf { it.isNotBlank() }
+        versionCode = ciVersionCode ?: 1
+        versionName = ciVersionName ?: "1.0.0"
+    }
+
+    signingConfigs {
+        create("release") {
+            val keystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
+            if (!keystorePath.isNullOrBlank()) {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("ANDROID_KEY_ALIAS")
+                keyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        getByName("release") {
+            val hasCiKeystore = !System.getenv("ANDROID_KEYSTORE_PATH").isNullOrBlank()
+            if (hasCiKeystore) {
+                signingConfig = signingConfigs.getByName("release")
+            }
+        }
+    }
+}
+```
+
+---
+
+### 7.3 DTOs Kotlin, Descarga con Progreso, Verificación SHA-256 e Instalación
+
+```kotlin
+data class MobileReleaseDto(
+    val id: Long,
+    val channel: String,
+    val versionCode: Int,
+    val versionName: String,
+    val minSupportedVersionCode: Int,
+    val mandatory: Boolean,
+    val apkUrl: String,
+    val fileName: String,
+    val sizeBytes: Long,
+    val sha256: String,
+    val changelog: String,
+    val publishedAt: String
+)
+
+data class AppVersionCheckResponse(
+    val ok: Boolean,
+    val packageName: String,
+    val channel: String,
+    val latest: MobileReleaseDto?,
+    val updateAvailable: Boolean,
+    val forceUpdate: Boolean,
+    val downloadEndpoint: String
+)
+```
+
+Flujo recomendado al iniciar la app (Retrofit / OkHttp + Coroutines):
+
+1. Consultar `GET /api/v1/mobile/version?currentVersionCode=${BuildConfig.VERSION_CODE}&currentVersionName=${BuildConfig.VERSION_NAME}`.
+2. Si `updateAvailable == true`, mostrar diálogo Compose (`dismissOnBackPress = !forceUpdate`) con `latest.versionName`, tamaño (`sizeBytes / (1024.0 * 1024.0)` MB) y `latest.changelog`.
+3. Al pulsar **Actualizar ahora**, descargar desde `latest.apkUrl` (o `downloadEndpoint`) con `OkHttp` hacia `File(context.cacheDir, "updates/hifa-update.apk")` reportando progreso `0f..1f`.
+4. Si `latest.sha256.isNotBlank()`, calcular el hash SHA-256 del archivo descargado y verificar que coincida exactamente antes de instalar.
+5. Verificar permiso de instalación y abrir el instalador nativo:
+
+```kotlin
+fun verifySha256(file: File, expectedHex: String): Boolean {
+    if (expectedHex.isBlank()) return true
+    val digest = MessageDigest.getInstance("SHA-256")
+    file.inputStream().use { input ->
+        val buffer = ByteArray(8192)
+        var read = input.read(buffer)
+        while (read != -1) {
+            digest.update(buffer, 0, read)
+            read = input.read(buffer)
+        }
+    }
+    val actual = digest.digest().joinToString("") { "%02x".format(it) }
+    return actual.equals(expectedHex.trim(), ignoreCase = true)
+}
+
+fun launchApkInstaller(context: Context, apkFile: File) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
+        val permIntent = Intent(
+            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+            Uri.parse("package:${context.packageName}")
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(permIntent)
+        return
+    }
+
+    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", apkFile)
+    val installIntent = Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(uri, "application/vnd.android.package-archive")
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    context.startActivity(installIntent)
+}
+```
+
+---
+
+### 7.4 Workflow de GitHub Actions para `HIfa-Couple-App`
+
+Se dejó la plantilla lista en `docs/android-export/workflows/android-release.yml` (en `HifaProyecto`) para copiarla a:
+`https://github.com/FrancoCalegari/HIfa-Couple-App/.github/workflows/android-release.yml`
+
+Pasos para activarlo en `HIfa-Couple-App`:
+1. Configurar en `/admin` (sección **Actualizaciones App Android (OTA)**) o como variable de entorno en Vercel el `MOBILE_RELEASE_TOKEN` secreto.
+2. En GitHub (`FrancoCalegari/HIfa-Couple-App` → **Settings → Secrets and variables → Actions**), cargar:
+   - `ANDROID_KEYSTORE_BASE64` (`base64 -w 0 tu-keystore.jks`)
+   - `ANDROID_KEYSTORE_PASSWORD`
+   - `ANDROID_KEY_ALIAS`
+   - `ANDROID_KEY_PASSWORD`
+   - `MOBILE_RELEASE_TOKEN` (el mismo secreto configurado en el backend)
+3. Cada vez que hagas `git tag v1.3.0 && git push origin v1.3.0` (o ejecutes **Run workflow** manualmente en Actions), GitHub compilará y firmará el APK, lo subirá al Release y notificará automáticamente a `POST /api/v1/mobile/releases/publish`.

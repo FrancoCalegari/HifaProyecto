@@ -18,7 +18,7 @@ const READ_ONLY_MUTATION_ROUTES = new Set([
 ]);
 
 // Rutas públicas (sin autenticación), en orden.
-const publicRoutes = [require('./routes/setup'), require('./routes/auth')];
+const publicRoutes = [require('./routes/setup'), require('./routes/mobile'), require('./routes/auth')];
 
 // Rutas de administración (requieren rol admin, sin necesidad de pareja)
 const adminRoutes = [require('./routes/admin')];
@@ -86,7 +86,7 @@ function createApp(customDataDir) {
       if (req.method === 'OPTIONS') {
         res.writeHead(204, {
           'Access-Control-Allow-Origin': '*',
-          'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+          'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Release-Secret',
           'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS'
         });
         return res.end();

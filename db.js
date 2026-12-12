@@ -353,9 +353,30 @@ function initDb(customDataDir) {
       updated_at TEXT DEFAULT (datetime('now'))
     );
 
+    CREATE TABLE IF NOT EXISTS mobile_releases (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      platform TEXT NOT NULL DEFAULT 'android',
+      channel TEXT NOT NULL DEFAULT 'stable',
+      version_code INTEGER NOT NULL,
+      version_name TEXT NOT NULL,
+      min_supported_version_code INTEGER DEFAULT 1,
+      mandatory INTEGER DEFAULT 0,
+      apk_url TEXT NOT NULL,
+      file_name TEXT DEFAULT '',
+      size_bytes INTEGER DEFAULT 0,
+      sha256 TEXT DEFAULT '',
+      changelog TEXT DEFAULT '',
+      source TEXT DEFAULT 'manual',
+      is_active INTEGER DEFAULT 1,
+      downloads_count INTEGER DEFAULT 0,
+      published_at TEXT DEFAULT (datetime('now')),
+      UNIQUE(platform, channel, version_code)
+    );
+
     CREATE INDEX IF NOT EXISTS idx_menstrual_logs_couple_date ON menstrual_logs(couple_id, date);
     CREATE INDEX IF NOT EXISTS idx_products_barcode ON products(barcode);
     CREATE INDEX IF NOT EXISTS idx_products_couple ON products(couple_id);
+    CREATE INDEX IF NOT EXISTS idx_mobile_releases_lookup ON mobile_releases(platform, channel, is_active, version_code);
   `);
 
   // Migración para bases ya existentes

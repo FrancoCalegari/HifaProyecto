@@ -1,0 +1,36 @@
+name: CI - Tests y Auditoría Hifa Backend
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Instalar dependencias
+        run: npm ci
+
+      - name: Verificar sintaxis JS (backend y frontend)
+        run: |
+          node --check server.js db.js
+          find lib routes public/js -name '*.js' -exec node --check {} +
+
+      - name: Ejecutar suite de pruebas (npm test)
+        run: npm test
+
+      - name: Ejecutar auditoría de endpoints (npm run test:endpoints)
+        run: npm run test:endpoints

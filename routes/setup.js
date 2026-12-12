@@ -2,13 +2,18 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { getAuthUser } = require('../lib/auth');
 const { buildAndroidExportPayload } = require('../lib/android-export');
+const { getLatestRelease, getConfiguredGithubRepo } = require('../lib/mobile-updates');
 
 module.exports = async function handle(c) {
   const { req, res, apiPath, urlObj, ctx, db, send } = c;
   const { getConfig, updateConfig, spiderSqlQuery, spiderListDatabases } = ctx;
 
   if (apiPath === '/api/mobile/manifest' && req.method === 'GET') {
-    const spec = buildAndroidExportPayload();
+    const cfg = getConfig();
+    const spec = buildAndroidExportPayload(undefined, {
+      latestRelease: getLatestRelease(db),
+      githubRepo: getConfiguredGithubRepo(cfg)
+    });
     return send(200, { ok: true, ...spec });
   }
 

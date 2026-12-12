@@ -575,6 +575,21 @@ async function runEndpointAudit() {
       expect(adjAdm.status === 200 && adjAdm.data.updatedCount >= 1, 'POST /api/admin/products/adjust-prices failed');
       const delAdm = await callApi(`/api/admin/products/${createdAdmProd.id}`, 'DELETE', null, adminToken);
       expect(delAdm.status === 200, 'DELETE /api/admin/products/:id failed');
+
+      // Mobile OTA release endpoints (/api/v1/mobile/version, /api/v1/mobile/download, /api/admin/mobile/releases)
+      const otaCreate = await callApi('/api/admin/mobile/releases', 'POST', {
+        versionCode: 20,
+        versionName: '2.0.0',
+        apkUrl: 'https://github.com/FrancoCalegari/HIfa-Couple-App/releases/download/v2.0.0/hifa-parejas-v2.0.0.apk',
+        changelog: 'Audit release'
+      }, adminToken);
+      expect(otaCreate.status === 201 && otaCreate.data?.latest?.versionCode === 20, 'POST /api/admin/mobile/releases failed');
+      const otaVer = await callApi('/api/v1/mobile/version?currentVersionCode=10', 'GET');
+      expect(otaVer.status === 200 && otaVer.data?.updateAvailable === true, 'GET /api/v1/mobile/version failed');
+      const otaDl = await fetch(`${baseUrl}/api/v1/mobile/download`, { redirect: 'manual' });
+      expect(otaDl.status === 302, `GET /api/v1/mobile/download expected 302 got ${otaDl.status}`);
+      const otaDel = await callApi(`/api/admin/mobile/releases/${otaCreate.data.release.id}`, 'DELETE', null, adminToken);
+      expect(otaDel.status === 200, 'DELETE /api/admin/mobile/releases/:id failed');
     });
 
     console.log('\n=== AUDITORÍA DE ENDPOINTS DEL SISTEMA ===');
