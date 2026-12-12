@@ -152,6 +152,8 @@ function initDb(customDataDir) {
       name TEXT NOT NULL,
       price REAL DEFAULT 0,
       quantity TEXT DEFAULT '1',
+      measure_value REAL DEFAULT NULL,
+      measure_unit TEXT DEFAULT '',
       checked INTEGER DEFAULT 0,
       category TEXT DEFAULT '',
       created_by INTEGER NOT NULL
@@ -337,6 +339,8 @@ function initDb(customDataDir) {
       description TEXT DEFAULT '',
       price REAL DEFAULT 0,
       quantity TEXT DEFAULT '1',
+      measure_value REAL DEFAULT NULL,
+      measure_unit TEXT DEFAULT '',
       is_pack INTEGER DEFAULT 0,
       category TEXT DEFAULT 'General',
       barcode TEXT DEFAULT '',
@@ -360,6 +364,10 @@ function initDb(customDataDir) {
   try { db.exec('ALTER TABLE list_items ADD COLUMN product_id INTEGER DEFAULT NULL'); } catch (_) {}
   try { db.exec("ALTER TABLE list_items ADD COLUMN category TEXT DEFAULT ''"); } catch (_) {}
   try { db.exec("ALTER TABLE products ADD COLUMN store_location TEXT DEFAULT ''"); } catch (_) {}
+  try { db.exec('ALTER TABLE products ADD COLUMN measure_value REAL DEFAULT NULL'); } catch (_) {}
+  try { db.exec("ALTER TABLE products ADD COLUMN measure_unit TEXT DEFAULT ''"); } catch (_) {}
+  try { db.exec('ALTER TABLE list_items ADD COLUMN measure_value REAL DEFAULT NULL'); } catch (_) {}
+  try { db.exec("ALTER TABLE list_items ADD COLUMN measure_unit TEXT DEFAULT ''"); } catch (_) {}
   const planMigrations = [
     "ALTER TABLE weekly_plans ADD COLUMN description TEXT DEFAULT ''",
     "ALTER TABLE weekly_plans ADD COLUMN location TEXT DEFAULT ''",

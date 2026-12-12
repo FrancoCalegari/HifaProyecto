@@ -2524,7 +2524,35 @@ h2 {
   .receipt-row-fields {
     grid-template-columns: 1fr 1fr;
   }
-  .receipt-row-fields input[data-receipt-field="name"] {
+  .receipt-row-fields input[data-receipt-field="name"],
+  .receipt-row-fields input[data-export-field="name"] {
     grid-column: 1 / -1;
   }
+  .receipt-row-fields .measure-input-group {
+    grid-column: span 2;
+  }
+}
+
+.measure-input-group {
+  display: flex;
+  gap: 0.35rem;
+  align-items: stretch;
+  min-width: 0;
+}
+
+.measure-input-group input {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+
+.measure-input-group select {
+  flex: 0 0 auto;
+  width: auto;
+  min-width: 72px;
+  margin: 0;
+}
+
+.receipt-row-fields.export-list-fields {
+  grid-template-columns: minmax(140px, 1.8fr) minmax(85px, 0.8fr) minmax(68px, 0.65fr) minmax(135px, 1.15fr) minmax(115px, 1fr) minmax(110px, 0.95fr);
 }

@@ -17,6 +17,13 @@ let filterText = '';
 let filterScope = 'all';
 let editingExtraImages = [];
 
+function formatAdminMeasure(val, unit) {
+  const num = Number(val);
+  const u = String(unit || '').trim();
+  if (!Number.isFinite(num) || num <= 0 || !u) return '';
+  return `${Number.isInteger(num) ? num : Number(num.toFixed(2))} ${u}`;
+}
+
 function getFilteredProducts() {
   const q = filterText.trim().toLowerCase();
   return (currentEconomy.products || []).filter(p => {
@@ -46,6 +53,8 @@ function renderProductsTableRows() {
         ? `<img src="${escapeHtml(p.image_url)}" alt="${escapeHtml(p.name)}" class="adm-prod-thumb" loading="lazy">`
         : '<div class="adm-prod-thumb adm-prod-thumb-empty" aria-hidden="true"><i class="fa-solid fa-image"></i></div>';
 
+      const measureLabel = formatAdminMeasure(p.measure_value, p.measure_unit);
+
       return `
         <tr data-adm-prod-row="${p.id}" style="border-bottom:1px solid var(--border);">
           <td style="padding:0.5rem 0.4rem; font-weight:700;">#${p.id}</td>
@@ -57,7 +66,7 @@ function renderProductsTableRows() {
           </td>
           <td style="padding:0.5rem 0.4rem; min-width:170px;">
             <input type="text" data-adm-prod-field="name" data-id="${p.id}" value="${escapeHtml(p.name)}" style="margin:0; padding:0.3rem 0.45rem; font-size:0.85rem; width:100%;">
-            <small class="text-muted">${p.barcode ? `SKU: <code>${escapeHtml(p.barcode)}</code>` : 'Sin SKU'} · Cant: ${escapeHtml(p.quantity || '1')}${p.is_pack ? ' · Pack' : ''}${p.store_location ? ` · <i class="fa-solid fa-location-dot"></i> ${escapeHtml(p.store_location)}` : ''}</small>
+            <small class="text-muted">${p.barcode ? `SKU: <code>${escapeHtml(p.barcode)}</code>` : 'Sin SKU'} · Cant: ${escapeHtml(p.quantity || '1')}${measureLabel ? ` · ${escapeHtml(measureLabel)}` : ''}${p.is_pack ? ' · Pack' : ''}${p.store_location ? ` · <i class="fa-solid fa-location-dot"></i> ${escapeHtml(p.store_location)}` : ''}</small>
           </td>
           <td style="padding:0.5rem 0.4rem; min-width:120px;">
             <input type="text" data-adm-prod-field="category" data-id="${p.id}" value="${escapeHtml(p.category || 'General')}" style="margin:0; padding:0.3rem 0.45rem; font-size:0.85rem; width:100%;">
@@ -348,14 +357,10 @@ export function renderAdminProductsEconomySection(economyData) {
             <textarea id="adm-edit-prod-description" name="description" rows="2"></textarea>
           </div>
 
-          <div class="grid-3">
+          <div class="grid-2">
             <div class="field">
               <label for="adm-edit-prod-price">Precio</label>
               <input type="number" id="adm-edit-prod-price" name="price" step="0.01" min="0">
-            </div>
-            <div class="field">
-              <label for="adm-edit-prod-quantity">Cantidad</label>
-              <input type="text" id="adm-edit-prod-quantity" name="quantity">
             </div>
             <div class="field">
               <label for="adm-edit-prod-visibility">Visibilidad</label>
@@ -363,6 +368,27 @@ export function renderAdminProductsEconomySection(economyData) {
                 <option value="public">Público (Global)</option>
                 <option value="private">Privado</option>
               </select>
+            </div>
+          </div>
+          <div class="grid-2">
+            <div class="field">
+              <label for="adm-edit-prod-quantity">Cantidad (unidades)</label>
+              <input type="text" id="adm-edit-prod-quantity" name="quantity" placeholder="Ej: 1, 2, Pack x6">
+            </div>
+            <div class="field">
+              <label for="adm-edit-prod-measure-value">Contenido (g / kg / ml / L)</label>
+              <div class="measure-input-group">
+                <input type="number" id="adm-edit-prod-measure-value" name="measure_value" step="0.01" min="0" placeholder="Ej: 500">
+                <select id="adm-edit-prod-measure-unit" name="measure_unit" aria-label="Unidad de medida">
+                  <option value="">Unidad</option>
+                  <option value="g">g</option>
+                  <option value="kg">kg</option>
+                  <option value="ml">ml</option>
+                  <option value="L">L</option>
+                  <option value="cc">cc</option>
+                  <option value="un">un</option>
+                </select>
+              </div>
             </div>
           </div>
 
@@ -567,6 +593,10 @@ export function bindAdminProductsEconomyEvents(container, rerenderSection) {
     document.getElementById('adm-edit-prod-description').value = prod?.description || '';
     document.getElementById('adm-edit-prod-price').value = prod?.price !== undefined ? Number(prod.price) : '';
     document.getElementById('adm-edit-prod-quantity').value = prod?.quantity || '1';
+    const admMeasValEl = document.getElementById('adm-edit-prod-measure-value');
+    const admMeasUnitEl = document.getElementById('adm-edit-prod-measure-unit');
+    if (admMeasValEl) admMeasValEl.value = prod?.measure_value !== null && prod?.measure_value !== undefined && prod?.measure_value !== '' ? Number(prod.measure_value) : '';
+    if (admMeasUnitEl) admMeasUnitEl.value = prod?.measure_unit || '';
     document.getElementById('adm-edit-prod-visibility').value = prod?.visibility === 'private' ? 'private' : 'public';
     document.getElementById('adm-edit-prod-barcode').value = prod?.barcode || '';
     document.getElementById('adm-edit-prod-store').value = prod?.store_location || '';
@@ -653,6 +683,8 @@ export function bindAdminProductsEconomyEvents(container, rerenderSection) {
         description: document.getElementById('adm-edit-prod-description')?.value?.trim() || '',
         price: Number(document.getElementById('adm-edit-prod-price')?.value || 0),
         quantity: document.getElementById('adm-edit-prod-quantity')?.value?.trim() || '1',
+        measure_value: document.getElementById('adm-edit-prod-measure-value')?.value ?? '',
+        measure_unit: document.getElementById('adm-edit-prod-measure-unit')?.value || '',
         visibility: document.getElementById('adm-edit-prod-visibility')?.value === 'private' ? 'private' : 'public',
         barcode: document.getElementById('adm-edit-prod-barcode')?.value?.trim() || '',
         store_location: document.getElementById('adm-edit-prod-store')?.value?.trim() || '',

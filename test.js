@@ -1772,6 +1772,229 @@ Jabón de manos`;
     assert.ok(receiptManifestRes.receiptOcr.recommendedModels.includes('det.onnx'));
     assert.ok(receiptManifestRes.receiptOcr.recommendedModels.includes('rec_latin.onnx'));
 
+    // ==================== TESTS: EXPORTAR LISTA COMPLETA A PRODUCTOS (CON ORIGEN) ====================
+    const exportList = await req('/api/lists', 'POST', { name: 'Supermercado Tadicor' }, u1.token);
+    const exportPlain1 = await req(
+      `/api/lists/${exportList.id}/items`,
+      'POST',
+      { name: 'Arroz Gallo Oro', price: 1850, quantity: '1kg', category: 'Almacén' },
+      u1.token
+    );
+    const exportPlain2 = await req(
+      `/api/lists/${exportList.id}/items`,
+      'POST',
+      { name: 'Tomate Perita', price: 1400, quantity: '1 kg', category: 'Frutas y verduras' },
+      u1.token
+    );
+    const exportPreLinked = await req(
+      `/api/lists/${exportList.id}/items`,
+      'POST',
+      { name: 'Lactal Veneziana', price: 3190, quantity: '600g', product_id: existingBeer.product.id },
+      u1.token
+    );
+
+    const exportEmptyGuard = await fetch(`${baseUrl}/api/v1/lists/${exportList.id}/export-to-products`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${u1.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ storeLocation: 'Tadicor', items: [{ included: false, name: 'No incluir' }] })
+    });
+    assert.equal(exportEmptyGuard.status, 400);
+
+    const crossExportGuard = await fetch(`${baseUrl}/api/lists/${exportList.id}/export-to-products`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${demoLogin1.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ storeLocation: 'Ajeno', items: [{ included: true, name: 'Test', price: 10 }] })
+    });
+    assert.equal(crossExportGuard.status, 404);
+
+    const exportRes = await req(
+      `/api/v1/lists/${exportList.id}/export-to-products`,
+      'POST',
+      {
+        storeLocation: 'Tadicor',
+        defaultVisibility: 'private',
+        linkItems: true,
+        items: [
+          {
+            included: true,
+            itemId: exportPlain1.id,
+            name: 'Arroz Gallo Oro 1kg',
+            price: 1850,
+            quantity: '1kg',
+            category: 'Almacén'
+          },
+          {
+            included: true,
+            itemId: exportPreLinked.id,
+            name: 'Lactal Veneziana 600g (Tadicor)',
+            price: 3190,
+            quantity: '600g',
+            category: 'Panadería / Snacks',
+            storeLocation: 'Tadicor Las Heras'
+          }
+        ]
+      },
+      u1.token
+    );
+    assert.equal(exportRes.ok, true);
+    assert.equal(exportRes.exportedCount, 2);
+    assert.equal(exportRes.linkedCount, 1);
+    assert.equal(exportRes.products[0].store_location, 'Tadicor');
+    assert.equal(exportRes.products[0].category, 'Almacén');
+    assert.equal(exportRes.products[1].store_location, 'Tadicor Las Heras');
+
+    const updatedPlain1 = exportRes.listItems.find(i => i.id === exportPlain1.id);
+    const untouchedPlain2 = exportRes.listItems.find(i => i.id === exportPlain2.id);
+    const keptPreLinked = exportRes.listItems.find(i => i.id === exportPreLinked.id);
+    assert.equal(updatedPlain1.product_id, exportRes.products[0].id);
+    assert.equal(untouchedPlain2.product_id, null);
+    assert.equal(keptPreLinked.product_id, existingBeer.product.id);
+
+    // ==================== TESTS: MEDIDA / PESO / VOLUMEN SEPARADO DE CANTIDAD ====================
+    const { extractQuantityInfoFromReceiptName } = require('./lib/receipt-scanner');
+    const qInfoFideos = extractQuantityInfoFromReceiptName('FIDEOS.LUCC.MO#x500G');
+    assert.equal(qInfoFideos.measureValue, 500);
+    assert.equal(qInfoFideos.measureUnit, 'g');
+    const qInfoCoca = extractQuantityInfoFromReceiptName('COCACOLAPETX2500L');
+    assert.equal(qInfoCoca.measureValue, 2.5);
+    assert.equal(qInfoCoca.measureUnit, 'L');
+    const qInfoVinag = extractQuantityInfoFromReceiptName('VINAG.VIN.CAMI.450C');
+    assert.equal(qInfoVinag.measureValue, 450);
+    assert.equal(qInfoVinag.measureUnit, 'ml');
+
+    // Crear producto con quantity y measure_value/measure_unit independientes
+    const prodMeasRes = await req(
+      '/api/products',
+      'POST',
+      {
+        name: 'Galletitas Medida Test',
+        price: 1450,
+        quantity: '2',
+        measure_value: 500,
+        measure_unit: 'g',
+        category: 'Almacén'
+      },
+      u1.token
+    );
+    assert.equal(prodMeasRes.product.quantity, '2');
+    assert.equal(prodMeasRes.product.measure_value, 500);
+    assert.equal(prodMeasRes.product.measure_unit, 'g');
+
+    // Actualizar producto a 1.5 L manteniendo quantity separado
+    const prodMeasUpd = await req(
+      `/api/products/${prodMeasRes.product.id}`,
+      'PUT',
+      {
+        name: 'Gaseosa Medida Test',
+        price: 2100,
+        quantity: '1',
+        measure_value: 1.5,
+        measure_unit: 'l',
+        category: 'Bebidas'
+      },
+      u1.token
+    );
+    assert.equal(prodMeasUpd.product.quantity, '1');
+    assert.equal(prodMeasUpd.product.measure_value, 1.5);
+    assert.equal(prodMeasUpd.product.measure_unit, 'L');
+
+    // Ítem de lista con medida propia + ítem vinculado que hereda medida del producto
+    const measList = await req('/api/lists', 'POST', { name: 'Lista Medidas' }, u1.token);
+    const measItemOwn = await req(
+      `/api/lists/${measList.id}/items`,
+      'POST',
+      {
+        name: 'Crema de Leche',
+        price: 1900,
+        quantity: '3',
+        measure_value: 250,
+        measure_unit: 'ml',
+        category: 'Lácteos'
+      },
+      u1.token
+    );
+    assert.equal(measItemOwn.item.quantity, '3');
+    assert.equal(measItemOwn.item.measure_value, 250);
+    assert.equal(measItemOwn.item.measure_unit, 'ml');
+
+    const measItemInherited = await req(
+      `/api/lists/${measList.id}/items`,
+      'POST',
+      {
+        name: 'Gaseosa Medida Test',
+        product_id: prodMeasRes.product.id,
+        quantity: '4'
+      },
+      u1.token
+    );
+    assert.equal(measItemInherited.item.quantity, '4');
+    assert.equal(measItemInherited.item.measure_value, 1.5);
+    assert.equal(measItemInherited.item.measure_unit, 'L');
+
+    // Actualizar ítem y luego convertirlo a producto conservando measure_value/measure_unit
+    const measItemPatched = await req(
+      `/api/list-items/${measItemOwn.id}`,
+      'PUT',
+      {
+        name: 'Crema Doble',
+        quantity: '4',
+        measure_value: 200,
+        measure_unit: 'g'
+      },
+      u1.token
+    );
+    assert.equal(measItemPatched.item.quantity, '4');
+    assert.equal(measItemPatched.item.measure_value, 200);
+    assert.equal(measItemPatched.item.measure_unit, 'g');
+
+    const measConverted = await req(
+      `/api/list-items/${measItemOwn.id}/convert-to-product`,
+      'POST',
+      {
+        name: 'Crema Doble Producto',
+        price: 2250,
+        quantity: '4',
+        measure_value: 200,
+        measure_unit: 'g',
+        category: 'Lácteos'
+      },
+      u1.token
+    );
+    assert.equal(measConverted.product.quantity, '4');
+    assert.equal(measConverted.product.measure_value, 200);
+    assert.equal(measConverted.product.measure_unit, 'g');
+
+    // Exportar lista preservando measure_value/measure_unit separados de quantity
+    const measPlainExport = await req(
+      `/api/lists/${measList.id}/items`,
+      'POST',
+      { name: 'Harina 000', price: 1100, quantity: '2', measure_value: 1, measure_unit: 'kg' },
+      u1.token
+    );
+    const measExported = await req(
+      `/api/lists/${measList.id}/export-to-products`,
+      'POST',
+      {
+        storeLocation: 'Vea Palmares',
+        items: [
+          {
+            included: true,
+            itemId: measPlainExport.id,
+            name: 'Harina 000 1kg',
+            price: 1100,
+            quantity: '2',
+            measure_value: 1,
+            measure_unit: 'kg',
+            category: 'Almacén'
+          }
+        ]
+      },
+      u1.token
+    );
+    assert.equal(measExported.products[0].quantity, '2');
+    assert.equal(measExported.products[0].measure_value, 1);
+    assert.equal(measExported.products[0].measure_unit, 'kg');
+
     console.log('✓ Todos los tests de Fase 1, Fase 2, Herramientas, Vercel Serverless, Backups y SpiderWebAPI pasaron correctamente.');
   } finally {
     server.close();

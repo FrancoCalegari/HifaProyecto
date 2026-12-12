@@ -274,6 +274,8 @@ Ejemplo de respuesta (`200 OK`) basada en ticket real de **Tadicor Las Heras**:
       "name": "Budín Chips Chocolate Pamela",
       "brand": "PAMELA",
       "quantity": "160g",
+      "measureValue": 160,
+      "measureUnit": "g",
       "isPack": false,
       "receiptUnits": 2,
       "unitPrice": 1299.0,
@@ -307,6 +309,8 @@ data class CommitReceiptItemDto(
     val brand: String = "",
     val unitPrice: Double,
     val quantity: String = "1",
+    val measureValue: Double? = null,
+    val measureUnit: String = "", // "" | "g" | "kg" | "ml" | "L" | "cc" | "un"
     val isPack: Boolean = false,
     val category: String = "General",
     val sku: String = "",
@@ -445,3 +449,11 @@ Ejemplo de request liviano (~2–4 KB) para líneas de **Tadicor** o **Vea**:
   ]
 }
 ```
+
+---
+
+### 6.6 Separación de Cantidad vs Contenido (`measure_value` / `measure_unit`)
+En `/api/v1/products`, `/api/v1/lists/:id/items`, `/api/v1/list-items/:id`, `/api/v1/list-items/:id/convert-to-product` y `/api/v1/lists/:id/export-to-products`, la cantidad comprada (`quantity`, ej. `"2"`, `"Pack x6"`) viaja separada del peso o volumen neto:
+- `measure_value` / `measureValue`: `Double?` numérico positivo (ej. `500`, `1.5`, `250`). `null` si no aplica.
+- `measure_unit` / `measureUnit`: `"g" | "kg" | "ml" | "L" | "cc" | "un" | ""` (normalizado en backend).
+- Cuando un ítem de lista se vincula a un producto sin especificar contenido propio, hereda automáticamente `measure_value` y `measure_unit` del producto.

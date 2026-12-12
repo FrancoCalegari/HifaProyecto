@@ -32,6 +32,32 @@ let listsAbortController = null;
 let receiptPhotosQueue = [];
 let receiptScanPreview = null;
 let receiptPreviewFilter = 'all'; // 'all' | 'new' | 'diff'
+let exportListDraft = null;
+
+const MEASURE_UNIT_OPTIONS = [
+  { value: '', label: '—' },
+  { value: 'g', label: 'g (gramos)' },
+  { value: 'kg', label: 'kg (kilos)' },
+  { value: 'ml', label: 'ml' },
+  { value: 'L', label: 'L (litros)' },
+  { value: 'cc', label: 'cc' },
+  { value: 'un', label: 'un (unidades)' }
+];
+
+function formatMeasureLabel(value, unit) {
+  const cleanUnit = String(unit || '').trim();
+  if (value === null || value === undefined || value === '' || !cleanUnit) return '';
+  const num = Number(value);
+  if (!Number.isFinite(num) || num <= 0) return '';
+  return `${num} ${cleanUnit}`;
+}
+
+function renderMeasureSelectOptions(selectedUnit = '') {
+  const clean = String(selectedUnit || '').trim();
+  return MEASURE_UNIT_OPTIONS.map(
+    opt => `<option value="${escapeHtml(opt.value)}" ${opt.value === clean ? 'selected' : ''}>${escapeHtml(opt.label)}</option>`
+  ).join('');
+}
 
 function bindDirectFormSubmit(formId, ctx, formKey, signal) {
   const form = document.getElementById(formId);
@@ -163,12 +189,17 @@ function recalcAndSortList(list, serverTotals = null) {
 }
 
 function renderListItemRowHtml(item, listId) {
+  const mLabel = formatMeasureLabel(
+    item.measure_value ?? item.product_measure_value,
+    item.measure_unit || item.product_measure_unit
+  );
   return `<li class="stat-box" data-item-row="${item.id}" style="padding:0.55rem 0.75rem; display:flex; justify-content:space-between; align-items:center; gap:0.5rem;">
     <label style="display:flex; align-items:center; gap:0.6rem; cursor:pointer; font-weight:400; flex:1; min-width:0;">
       <input type="checkbox" data-action="toggle-list-item" data-id="${item.id}" data-list-id="${listId}" ${item.checked ? 'checked' : ''}>
       <span style="overflow-wrap:anywhere; ${item.checked ? 'text-decoration:line-through; opacity:0.6;' : ''}">
         ${item.product_image_url ? `<img src="${escapeHtml(item.product_image_url)}" alt="" class="list-item-mini-thumb" loading="lazy">` : ''}
         <strong>${escapeHtml(item.name)}</strong> (${escapeHtml(item.quantity)}) — ${formatMoney(item.price)}
+        ${mLabel ? `<span class="badge">${escapeHtml(mLabel)}</span>` : ''}
         ${item.product_id ? `<span class="badge badge-success list-item-prod-badge" title="Relacionado con producto: ${escapeHtml(item.product_name || item.name)}"><i class="fa-solid fa-link"></i> Producto</span>` : ''}
         ${item.category ? `<span class="badge list-item-cat-badge">${escapeHtml(item.category)}</span>` : ''}
       </span>
@@ -200,6 +231,8 @@ function renderListAddFormHtml(l, suffix = '') {
         <input type="text" name="name" placeholder="Producto / ítem * (busca o escribe libre)" aria-label="Nombre del ítem" autocomplete="off" required>
         <input type="hidden" name="product_id" value="">
         <input type="hidden" name="category" value="">
+        <input type="hidden" name="measure_value" value="">
+        <input type="hidden" name="measure_unit" value="">
         <div class="list-item-linked-pill" data-linked-pill="${popoverKey}" hidden></div>
         <div class="list-item-suggest-popover" data-suggest-popover="${popoverKey}" role="listbox" aria-label="Coincidencias de productos" hidden></div>
       </div>
@@ -304,9 +337,14 @@ function renderFullListModalContent(listId) {
       <p class="text-muted" style="margin:0;">
         Total: <strong>${formatMoney(l.totalPrice)}</strong> · Comprado: <strong class="text-ok">${formatMoney(l.checkedPrice)}</strong> · ${pendingCount} pendiente(s) de ${allItems.length}
       </p>
-      <button type="button" class="btn btn-sm btn-danger" data-action="delete-list" data-id="${l.id}">
-        <i class="fa-solid fa-trash-can"></i> Eliminar Lista
-      </button>
+      <div style="display:flex; gap:0.4rem; flex-wrap:wrap; align-items:center;">
+        <button type="button" class="btn btn-sm btn-primary" data-action="open-export-list-products" data-id="${l.id}" ${allItems.length === 0 ? 'disabled' : ''}>
+          <i class="fa-solid fa-file-export"></i> Exportar a Productos
+        </button>
+        <button type="button" class="btn btn-sm btn-danger" data-action="delete-list" data-id="${l.id}">
+          <i class="fa-solid fa-trash-can"></i> Eliminar Lista
+        </button>
+      </div>
     </div>
 
     ${renderListAddFormHtml(l, 'modal')}
@@ -475,7 +513,7 @@ function renderProductCard(p) {
           </h3>
           <div class="product-price-qty">
             <strong class="product-price">${formatMoney(p.price)}</strong>
-            <span class="text-muted">· Cant: ${escapeHtml(p.quantity || '1')}</span>
+            <span class="text-muted">· Cant: ${escapeHtml(p.quantity || '1')}${formatMeasureLabel(p.measure_value, p.measure_unit) ? ` · ${escapeHtml(formatMeasureLabel(p.measure_value, p.measure_unit))}` : ''}</span>
           </div>
           ${
             p.barcode
@@ -742,7 +780,7 @@ function renderGlobalEconomyView() {
                           <td style="padding:0.45rem;">
                             ${p.image_url ? `<img src="${escapeHtml(p.image_url)}" alt="" class="list-item-mini-thumb" loading="lazy">` : ''}
                             <strong>${escapeHtml(p.name)}</strong>
-                            <small class="text-muted">(${escapeHtml(p.quantity || '1')})</small>
+                            <small class="text-muted">(${escapeHtml(p.quantity || '1')}${formatMeasureLabel(p.measure_value, p.measure_unit) ? ` · ${escapeHtml(formatMeasureLabel(p.measure_value, p.measure_unit))}` : ''})</small>
                           </td>
                           <td style="padding:0.45rem;"><span class="badge">${escapeHtml(p.category || 'General')}</span></td>
                           <td style="padding:0.45rem;">${p.store_location ? `<i class="fa-solid fa-location-dot" style="color:var(--brand);"></i> ${escapeHtml(p.store_location)}` : '<small class="text-muted">Sin lugar</small>'}</td>
@@ -843,6 +881,15 @@ function fillProductModal(product = null, { preserveBarcode = false, convertFrom
   document.getElementById('prod-description').value = seedSource?.description || '';
   document.getElementById('prod-price').value = seedSource?.price !== undefined ? seedSource.price : '';
   document.getElementById('prod-quantity').value = seedSource?.quantity || '1';
+  const prodMValEl = document.getElementById('prod-measure-value');
+  const prodMUnitEl = document.getElementById('prod-measure-unit');
+  if (prodMValEl) {
+    const rawMVal = seedSource?.measure_value ?? seedSource?.product_measure_value;
+    prodMValEl.value = rawMVal !== null && rawMVal !== undefined && rawMVal !== '' ? rawMVal : '';
+  }
+  if (prodMUnitEl) {
+    prodMUnitEl.value = seedSource?.measure_unit || seedSource?.product_measure_unit || '';
+  }
   document.getElementById('prod-is-pack').checked = Boolean(seedSource?.is_pack);
   document.getElementById('prod-category').value = seedSource?.category || 'General';
   const storeInput = document.getElementById('prod-store-location');
@@ -1208,8 +1255,17 @@ async function renderListsTab(container, ctx) {
             <input type="number" id="edit-item-price" name="price" step="0.01" min="0">
           </div>
           <div class="field">
-            <label for="edit-item-qty">Cantidad</label>
+            <label for="edit-item-qty">Cantidad comprada</label>
             <input type="text" id="edit-item-qty" name="quantity">
+          </div>
+        </div>
+        <div class="field">
+          <label for="edit-item-measure-value">Contenido (gramos / kilos / litros / ml)</label>
+          <div class="measure-input-group">
+            <input type="number" id="edit-item-measure-value" name="measure_value" step="0.001" min="0" placeholder="Ej: 500, 1.5">
+            <select id="edit-item-measure-unit" name="measure_unit" aria-label="Unidad de medida">
+              ${renderMeasureSelectOptions('')}
+            </select>
           </div>
         </div>
         <div class="field">
@@ -1384,14 +1440,26 @@ Huevos. 3 maple"></textarea>
           <textarea id="prod-description" name="description" rows="2" placeholder="Marca, sabor, presentación, notas..."></textarea>
         </div>
 
-        <div class="grid-3">
+        <div class="grid-2">
           <div class="field">
             <label for="prod-price">Precio</label>
             <input type="number" id="prod-price" name="price" step="0.01" min="0" placeholder="0.00">
           </div>
           <div class="field">
-            <label for="prod-quantity">Cantidad / Presentación</label>
-            <input type="text" id="prod-quantity" name="quantity" value="1" placeholder="Ej: 1, 500g, 6 u.">
+            <label for="prod-quantity">Cantidad comprada (u.)</label>
+            <input type="text" id="prod-quantity" name="quantity" value="1" placeholder="Ej: 1, 2, 6">
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="field">
+            <label for="prod-measure-value">Contenido neto (g / kg / ml / L)</label>
+            <div class="measure-input-group">
+              <input type="number" id="prod-measure-value" name="measure_value" step="0.001" min="0" placeholder="Ej: 500, 1.5">
+              <select id="prod-measure-unit" name="measure_unit" aria-label="Unidad de medida">
+                ${renderMeasureSelectOptions('')}
+              </select>
+            </div>
           </div>
           <div class="field">
             <label for="prod-visibility">Visibilidad del producto</label>
@@ -1543,6 +1611,65 @@ ANSES -121.28"></textarea>
         </button>
       </div>
     </dialog>
+
+    <!-- Diálogo nativo: Exportar Ítems de Lista a Productos -->
+    <dialog id="dialog-export-list-products" class="receipt-scan-dialog" aria-labelledby="dialog-export-list-title">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; margin-bottom:0.65rem;">
+        <h2 id="dialog-export-list-title" style="margin:0;"><i class="fa-solid fa-file-export" style="color:var(--brand);"></i> Exportar Lista a Productos</h2>
+        <button type="button" class="btn btn-sm" data-action="close-export-list-products" aria-label="Cerrar"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <p class="text-muted" style="margin-top:0;">
+        Selecciona qué ítems de tu lista quieres exportar al catálogo de <strong>Productos</strong>, edita sus datos y agrega el <strong>origen / comercio</strong> (ej. <code>Tadicor</code>, <code>Vea</code>, <code>Verdulería</code>).
+      </p>
+
+      <div class="stat-box" style="margin-bottom:0.75rem;">
+        <div class="grid-3" style="align-items:end;">
+          <div class="field" style="margin:0;">
+            <label for="export-list-origin">Origen / Comercio (opcional)</label>
+            <input type="text" id="export-list-origin" list="export-origin-suggestions" placeholder="Ej: Tadicor, Vea, Feria">
+            <datalist id="export-origin-suggestions"></datalist>
+          </div>
+          <div class="field" style="margin:0;">
+            <label for="export-list-visibility">Visibilidad en Productos</label>
+            <select id="export-list-visibility">
+              <option value="private">Privados (solo nuestra pareja)</option>
+              <option value="public">Públicos (catálogo global)</option>
+            </select>
+          </div>
+          <div class="field" style="margin:0;">
+            <label for="export-list-default-cat">Categoría por defecto</label>
+            <select id="export-list-default-cat">
+              <option value="">Usar categoría de cada ítem / General</option>
+              ${DEFAULT_CATEGORIES.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('')}
+            </select>
+          </div>
+        </div>
+        <label style="display:flex; align-items:center; gap:0.45rem; font-size:0.86rem; cursor:pointer; margin-top:0.65rem;">
+          <input type="checkbox" id="export-list-link-items" checked>
+          Vincular automáticamente los ítems de texto plano de esta lista con los productos creados
+        </label>
+      </div>
+
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.55rem;">
+        <div id="export-list-stats" style="display:flex; flex-wrap:wrap; gap:0.35rem;"></div>
+        <div style="display:flex; flex-wrap:wrap; gap:0.35rem;">
+          <button type="button" class="btn btn-sm btn-primary" data-action="filter-export-list" data-filter="all">Todos</button>
+          <button type="button" class="btn btn-sm" data-action="filter-export-list" data-filter="plain">Solo texto plano</button>
+          <button type="button" class="btn btn-sm" data-action="filter-export-list" data-filter="checked">Solo comprados</button>
+          <button type="button" class="btn btn-sm" data-action="toggle-all-export-list" data-include="1">Marcar visibles</button>
+          <button type="button" class="btn btn-sm" data-action="toggle-all-export-list" data-include="0">Desmarcar todos</button>
+        </div>
+      </div>
+
+      <div id="export-list-body" class="receipt-preview-scroll"></div>
+
+      <div style="display:flex; justify-content:flex-end; gap:0.5rem; margin-top:1rem;">
+        <button type="button" class="btn" data-action="close-export-list-products">Cancelar</button>
+        <button type="button" id="btn-confirm-export-list" class="btn btn-primary" data-action="commit-export-list-products" disabled>
+          <i class="fa-solid fa-file-export"></i> Exportar Seleccionados (0)
+        </button>
+      </div>
+    </dialog>
   `;
 
   refreshCategoryFilterOptions();
@@ -1630,6 +1757,8 @@ ANSES -121.28"></textarea>
     const qtyInput = form?.querySelector('input[name="quantity"]');
     const pidInput = form?.querySelector('input[name="product_id"]');
     const catInput = form?.querySelector('input[name="category"]');
+    const mValInput = form?.querySelector('input[name="measure_value"]');
+    const mUnitInput = form?.querySelector('input[name="measure_unit"]');
     const pill = form?.querySelector(`[data-linked-pill="${popoverKey}"]`);
     const popover = form?.querySelector(`[data-suggest-popover="${popoverKey}"]`);
 
@@ -1641,6 +1770,8 @@ ANSES -121.28"></textarea>
     if (qtyInput) qtyInput.value = prod.quantity || '1';
     if (pidInput) pidInput.value = String(prod.id);
     if (catInput) catInput.value = prod.category && prod.category !== 'General' ? prod.category : '';
+    if (mValInput) mValInput.value = prod.measure_value !== null && prod.measure_value !== undefined ? String(prod.measure_value) : '';
+    if (mUnitInput) mUnitInput.value = prod.measure_unit || '';
     if (pill) {
       pill.innerHTML = `<i class="fa-solid fa-link"></i> Producto vinculado <button type="button" class="list-unlink-mini" data-unlink-form="${popoverKey}" aria-label="Desvincular producto">×</button>`;
       pill.hidden = false;
@@ -1653,10 +1784,14 @@ ANSES -121.28"></textarea>
     const nameInput = form?.querySelector('input[name="name"]');
     const pidInput = form?.querySelector('input[name="product_id"]');
     const catInput = form?.querySelector('input[name="category"]');
+    const mValInput = form?.querySelector('input[name="measure_value"]');
+    const mUnitInput = form?.querySelector('input[name="measure_unit"]');
     const pill = form?.querySelector(`[data-linked-pill="${popoverKey}"]`);
     if (nameInput) delete nameInput.dataset.linkedProdName;
     if (pidInput) pidInput.value = '';
     if (catInput) catInput.value = '';
+    if (mValInput) mValInput.value = '';
+    if (mUnitInput) mUnitInput.value = '';
     if (pill) {
       pill.hidden = true;
       pill.innerHTML = '';
@@ -1938,7 +2073,182 @@ ANSES -121.28"></textarea>
     { signal }
   );
 
+  document.getElementById('export-list-origin')?.addEventListener(
+    'input',
+    e => {
+      if (exportListDraft) exportListDraft.storeLocation = e.target.value || '';
+    },
+    { signal }
+  );
+
+  document.getElementById('export-list-visibility')?.addEventListener(
+    'change',
+    e => {
+      if (exportListDraft) exportListDraft.defaultVisibility = e.target.value === 'public' ? 'public' : 'private';
+    },
+    { signal }
+  );
+
+  document.getElementById('export-list-default-cat')?.addEventListener(
+    'change',
+    e => {
+      if (!exportListDraft) return;
+      const chosen = e.target.value || '';
+      exportListDraft.defaultCategory = chosen;
+      if (chosen) {
+        for (const item of exportListDraft.items) {
+          if (!item.category || item.category === 'General') {
+            item.category = chosen;
+          }
+        }
+        renderExportListModalBody();
+      }
+    },
+    { signal }
+  );
+
+  document.getElementById('export-list-link-items')?.addEventListener(
+    'change',
+    e => {
+      if (exportListDraft) exportListDraft.linkItems = Boolean(e.target.checked);
+    },
+    { signal }
+  );
+
+  document.getElementById('export-list-body')?.addEventListener(
+    'input',
+    e => {
+      const target = e.target;
+      const idx = Number(target?.dataset?.exportIdx);
+      const field = target?.dataset?.exportField;
+      if (!exportListDraft || !Number.isInteger(idx) || !field || field === 'included' || field === 'category') return;
+      const item = exportListDraft.items?.[idx];
+      if (!item) return;
+      if (field === 'price') {
+        const val = Number(target.value || 0);
+        item.price = Number.isFinite(val) && val >= 0 ? val : 0;
+      } else if (field === 'measure_value') {
+        const raw = String(target.value || '').trim();
+        item.measure_value = raw === '' ? null : Number(raw);
+      } else {
+        item[field] = target.value;
+      }
+      updateExportListSummaryUi();
+    },
+    { signal }
+  );
+
+  document.getElementById('export-list-body')?.addEventListener(
+    'change',
+    e => {
+      const target = e.target;
+      const idx = Number(target?.dataset?.exportIdx);
+      const field = target?.dataset?.exportField;
+      if (!exportListDraft || !Number.isInteger(idx) || !field) return;
+      const item = exportListDraft.items?.[idx];
+      if (!item) return;
+      if (field === 'included') {
+        item.included = Boolean(target.checked);
+        renderExportListModalBody();
+      } else if (field === 'category') {
+        item.category = target.value || 'General';
+      } else if (field === 'measure_unit') {
+        item.measure_unit = target.value || '';
+      }
+    },
+    { signal }
+  );
+
   renderReceiptPhotoQueue();
+}
+
+function updateExportListSummaryUi() {
+  const btn = document.getElementById('btn-confirm-export-list');
+  const statsEl = document.getElementById('export-list-stats');
+  const items = exportListDraft?.items || [];
+  const selected = items.filter(i => i.included && String(i.name || '').trim());
+  const plainCount = items.filter(i => !i.isLinked).length;
+  const linkedCount = items.length - plainCount;
+
+  if (btn) {
+    btn.disabled = selected.length === 0;
+    btn.innerHTML = `<i class="fa-solid fa-file-export"></i> Exportar Seleccionados (${selected.length})`;
+  }
+  if (statsEl) {
+    statsEl.innerHTML = `
+      <span class="badge badge-success">${selected.length} seleccionado(s)</span>
+      <span class="badge">${plainCount} texto plano</span>
+      ${linkedCount > 0 ? `<span class="badge">${linkedCount} ya vinculados</span>` : ''}
+    `;
+  }
+}
+
+function renderExportListModalBody() {
+  const bodyEl = document.getElementById('export-list-body');
+  if (!bodyEl) return;
+
+  if (!exportListDraft || !Array.isArray(exportListDraft.items)) {
+    bodyEl.innerHTML = '';
+    updateExportListSummaryUi();
+    return;
+  }
+
+  document.querySelectorAll('[data-action="filter-export-list"]').forEach(btn => {
+    btn.classList.toggle('btn-primary', btn.dataset.filter === exportListDraft.filter);
+  });
+
+  updateExportListSummaryUi();
+
+  const visible = exportListDraft.items.filter(item => {
+    if (exportListDraft.filter === 'plain') return !item.isLinked;
+    if (exportListDraft.filter === 'checked') return item.checked;
+    return true;
+  });
+
+  if (visible.length === 0) {
+    bodyEl.innerHTML = '<p class="text-muted" style="margin:0.5rem 0;">No hay ítems en este filtro.</p>';
+    return;
+  }
+
+  bodyEl.innerHTML = visible
+    .map(item => {
+      const idx = item.index;
+      const cats = Array.from(new Set([...DEFAULT_CATEGORIES, item.category || 'General'])).filter(Boolean);
+      return `
+        <div class="receipt-preview-row ${item.included ? '' : 'receipt-row-excluded'}">
+          <label class="receipt-row-check">
+            <input type="checkbox" data-export-field="included" data-export-idx="${idx}" ${item.included ? 'checked' : ''} aria-label="Exportar ${escapeHtml(item.name)}">
+          </label>
+          <div class="receipt-row-main">
+            <div class="receipt-row-fields export-list-fields">
+              <input type="text" data-export-field="name" data-export-idx="${idx}" value="${escapeHtml(item.name)}" placeholder="Nombre del producto" aria-label="Nombre">
+              <input type="number" step="0.01" min="0" data-export-field="price" data-export-idx="${idx}" value="${Number(item.price || 0)}" placeholder="Precio" aria-label="Precio">
+              <input type="text" data-export-field="quantity" data-export-idx="${idx}" value="${escapeHtml(item.quantity || '1')}" placeholder="Cant." aria-label="Cantidad">
+              <div class="measure-input-group">
+                <input type="number" step="0.001" min="0" data-export-field="measure_value" data-export-idx="${idx}" value="${item.measure_value !== null && item.measure_value !== undefined ? escapeHtml(item.measure_value) : ''}" placeholder="Peso/Vol" aria-label="Peso o volumen">
+                <select data-export-field="measure_unit" data-export-idx="${idx}" aria-label="Unidad">
+                  ${renderMeasureSelectOptions(item.measure_unit || '')}
+                </select>
+              </div>
+              <select data-export-field="category" data-export-idx="${idx}" aria-label="Categoría">
+                ${cats.map(c => `<option value="${escapeHtml(c)}" ${c === item.category ? 'selected' : ''}>${escapeHtml(c)}</option>`).join('')}
+              </select>
+              <input type="text" data-export-field="storeLocation" data-export-idx="${idx}" value="${escapeHtml(item.storeLocation || '')}" placeholder="Hereda origen" aria-label="Origen">
+            </div>
+            <div class="receipt-row-meta">
+              <div class="receipt-row-badges">
+                ${
+                  item.isLinked
+                    ? `<span class="badge" title="Ya relacionado con ${escapeHtml(item.productName || item.name)}"><i class="fa-solid fa-link"></i> Ya vinculado (creará nuevo si lo marcas)</span>`
+                    : '<span class="badge badge-success">Texto plano (se vinculará)</span>'
+                }
+                <span class="badge">${item.checked ? 'Comprado' : 'Pendiente'}</span>
+              </div>
+            </div>
+          </div>
+        </div>`;
+    })
+    .join('');
 }
 
 function renderReceiptPhotoQueue() {
@@ -2068,6 +2378,7 @@ function renderReceiptPreviewBody() {
             <div class="receipt-row-meta">
               <div class="receipt-row-badges">
                 ${matchBadge}
+                ${formatMeasureLabel(item.measureValue, item.measureUnit) ? `<span class="badge">${escapeHtml(formatMeasureLabel(item.measureValue, item.measureUnit))}</span>` : ''}
                 ${showQtyBreakdown ? `<span class="badge">Ticket: ${qtyUnitText} × ${formatMoney(item.baseUnitPrice)} = ${formatMoney(item.lineTotal)}</span>` : ''}
                 ${
                   hasDiscount
@@ -2143,6 +2454,150 @@ const listsFeature = {
       const dialog = document.getElementById('dialog-view-list');
       if (dialog?.open) dialog.close();
     },
+    'open-export-list-products': (_ctx, el) => {
+      const listId = Number(el.dataset.id || activeModalListId);
+      const list = cachedLists.find(l => Number(l.id) === listId);
+      if (!list || !(list.items || []).length) return;
+
+      const items = list.items || [];
+      const hasPlain = items.some(i => !i.product_id);
+      exportListDraft = {
+        listId: list.id,
+        listName: list.name,
+        storeLocation: '',
+        defaultVisibility: 'private',
+        defaultCategory: '',
+        linkItems: true,
+        filter: 'all',
+        items: items.map((it, idx) => ({
+          index: idx,
+          itemId: it.id,
+          name: it.name || '',
+          price: Number(it.price || 0),
+          quantity: it.quantity || '1',
+          measure_value: it.measure_value ?? it.product_measure_value ?? null,
+          measure_unit: it.measure_unit || it.product_measure_unit || '',
+          category: it.category || 'General',
+          storeLocation: '',
+          isLinked: Boolean(it.product_id),
+          productName: it.product_name || '',
+          checked: Boolean(it.checked),
+          included: hasPlain ? !it.product_id : true
+        }))
+      };
+
+      const titleEl = document.getElementById('dialog-export-list-title');
+      if (titleEl) {
+        titleEl.innerHTML = `<i class="fa-solid fa-file-export" style="color:var(--brand);"></i> Exportar "${escapeHtml(list.name)}" a Productos`;
+      }
+      const originEl = document.getElementById('export-list-origin');
+      if (originEl) originEl.value = '';
+      const visEl = document.getElementById('export-list-visibility');
+      if (visEl) visEl.value = 'private';
+      const catEl = document.getElementById('export-list-default-cat');
+      if (catEl) catEl.value = '';
+      const linkEl = document.getElementById('export-list-link-items');
+      if (linkEl) linkEl.checked = true;
+
+      const datalist = document.getElementById('export-origin-suggestions');
+      if (datalist) {
+        const stores = Array.from(
+          new Set(cachedProducts.map(p => String(p.store_location || '').trim()).filter(Boolean))
+        ).sort((a, b) => a.localeCompare(b));
+        datalist.innerHTML = stores.map(s => `<option value="${escapeHtml(s)}"></option>`).join('');
+      }
+
+      renderExportListModalBody();
+      const dialog = document.getElementById('dialog-export-list-products');
+      if (dialog && !dialog.open) dialog.showModal();
+    },
+    'close-export-list-products': () => {
+      const dialog = document.getElementById('dialog-export-list-products');
+      if (dialog?.open) dialog.close();
+    },
+    'filter-export-list': (_ctx, el) => {
+      if (!exportListDraft) return;
+      exportListDraft.filter = el.dataset.filter || 'all';
+      renderExportListModalBody();
+    },
+    'toggle-all-export-list': (_ctx, el) => {
+      if (!exportListDraft?.items) return;
+      const include = el.dataset.include === '1';
+      for (const item of exportListDraft.items) {
+        if (!include) {
+          item.included = false;
+        } else {
+          const matches =
+            exportListDraft.filter === 'all' ||
+            (exportListDraft.filter === 'plain' && !item.isLinked) ||
+            (exportListDraft.filter === 'checked' && item.checked);
+          if (matches) item.included = true;
+        }
+      }
+      renderExportListModalBody();
+    },
+    'commit-export-list-products': async ctx => {
+      if (!exportListDraft) return;
+      const btn = document.getElementById('btn-confirm-export-list');
+      const selected = exportListDraft.items.filter(i => i.included && String(i.name || '').trim());
+      if (selected.length === 0) {
+        ctx.showStatus('Selecciona al menos un producto para exportar.', true);
+        return;
+      }
+
+      if (btn) btn.disabled = true;
+      try {
+        const res = await api(`/api/lists/${exportListDraft.listId}/export-to-products`, {
+          method: 'POST',
+          body: {
+            storeLocation: exportListDraft.storeLocation,
+            defaultVisibility: exportListDraft.defaultVisibility,
+            defaultCategory: exportListDraft.defaultCategory,
+            linkItems: exportListDraft.linkItems,
+            items: selected.map(it => ({
+              included: true,
+              itemId: it.itemId,
+              name: it.name,
+              price: it.price,
+              quantity: it.quantity,
+              measure_value: it.measure_value,
+              measure_unit: it.measure_unit,
+              category: it.category,
+              storeLocation: it.storeLocation
+            }))
+          }
+        });
+
+        for (const prod of res.products || []) {
+          const idx = cachedProducts.findIndex(p => Number(p.id) === Number(prod.id));
+          if (idx > -1) cachedProducts[idx] = prod;
+          else cachedProducts.unshift(prod);
+        }
+
+        const list = cachedLists.find(l => Number(l.id) === Number(exportListDraft.listId));
+        if (list) {
+          if (Array.isArray(res.listItems)) list.items = res.listItems;
+          recalcAndSortList(list, res.listTotals);
+          syncListCardDom(list.id);
+        }
+
+        globalEcoState.loaded = false;
+        refreshCategoryFilterOptions();
+        renderProductsGrid();
+        syncAllListsQuickSelects();
+
+        const dialog = document.getElementById('dialog-export-list-products');
+        if (dialog?.open) dialog.close();
+        exportListDraft = null;
+        ctx.showStatus(
+          `Exportados ${res.exportedCount || selected.length} producto(s)${
+            res.linkedCount ? ` (${res.linkedCount} vinculado(s) en la lista)` : ''
+          }.`
+        );
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    },
     'open-product-detail': (_ctx, el) => {
       const pid = Number(el.dataset.id);
       const prod =
@@ -2164,7 +2619,7 @@ const listsFeature = {
               ${prod.is_pack ? '<span class="badge">Pack</span>' : ''}
               ${prod.store_location ? `<span class="badge"><i class="fa-solid fa-location-dot"></i> ${escapeHtml(prod.store_location)}</span>` : ''}
             </div>
-            <p style="margin:0.25rem 0; font-size:1.25rem;"><strong style="color:var(--brand);">${formatMoney(prod.price)}</strong> · Cant: ${escapeHtml(prod.quantity || '1')}</p>
+            <p style="margin:0.25rem 0; font-size:1.25rem;"><strong style="color:var(--brand);">${formatMoney(prod.price)}</strong> · Cant: ${escapeHtml(prod.quantity || '1')}${formatMeasureLabel(prod.measure_value, prod.measure_unit) ? ` · ${escapeHtml(formatMeasureLabel(prod.measure_value, prod.measure_unit))}` : ''}</p>
             ${prod.barcode ? `<p class="text-muted" style="margin:0.25rem 0;">Código/SKU: <code>${escapeHtml(prod.barcode)}</code></p>` : ''}
             ${prod.description ? `<p style="margin:0.5rem 0 0 0;">${escapeHtml(prod.description)}</p>` : '<p class="text-muted" style="margin:0.5rem 0 0 0;">Sin descripción adicional.</p>'}
           </div>
@@ -2493,6 +2948,8 @@ const listsFeature = {
           brand: i.brand,
           unitPrice: i.unitPrice,
           quantity: i.quantity,
+          measureValue: i.measureValue,
+          measureUnit: i.measureUnit,
           isPack: Boolean(i.isPack),
           category: i.category,
           sku: i.sku,
@@ -2617,6 +3074,8 @@ const listsFeature = {
           name: prod.name,
           price: prod.price,
           quantity: prod.quantity || '1',
+          measure_value: prod.measure_value ?? null,
+          measure_unit: prod.measure_unit || '',
           product_id: prod.id
         }
       });
@@ -2645,6 +3104,8 @@ const listsFeature = {
           name: prod.name,
           price: prod.price,
           quantity: prod.quantity || '1',
+          measure_value: prod.measure_value ?? null,
+          measure_unit: prod.measure_unit || '',
           product_id: prod.id
         }
       });
@@ -2713,6 +3174,15 @@ const listsFeature = {
       document.getElementById('edit-item-name').value = item.name || '';
       document.getElementById('edit-item-price').value = item.price !== undefined ? item.price : 0;
       document.getElementById('edit-item-qty').value = item.quantity || '1';
+      const mValEl = document.getElementById('edit-item-measure-value');
+      const mUnitEl = document.getElementById('edit-item-measure-unit');
+      if (mValEl) {
+        const rawV = item.measure_value ?? item.product_measure_value;
+        mValEl.value = rawV !== null && rawV !== undefined && rawV !== '' ? rawV : '';
+      }
+      if (mUnitEl) {
+        mUnitEl.value = item.measure_unit || item.product_measure_unit || '';
+      }
       const catEl = document.getElementById('edit-item-category');
       if (catEl) catEl.value = item.category || '';
       const pidEl = document.getElementById('edit-item-product-id');
@@ -2795,6 +3265,8 @@ const listsFeature = {
             name,
             price: data.price,
             quantity: data.quantity,
+            measure_value: data.measure_value ? Number(data.measure_value) : null,
+            measure_unit: data.measure_unit || '',
             ...(data.product_id ? { product_id: Number(data.product_id), category: data.category || '' } : {})
           }
         });
@@ -2823,6 +3295,8 @@ const listsFeature = {
         const cleanName = String(data.name || '').trim();
         const cleanPrice = Number(data.price || 0);
         const cleanQty = String(data.quantity ?? '1').trim() || '1';
+        const cleanMeasureVal = String(data.measure_value || '').trim() !== '' ? Number(data.measure_value) : null;
+        const cleanMeasureUnit = cleanMeasureVal ? String(data.measure_unit || '').trim() : '';
         const cleanCategory = String(data.category || '').trim();
         const cleanProductId = data.product_id ? Number(data.product_id) : null;
 
@@ -2832,6 +3306,8 @@ const listsFeature = {
             name: cleanName,
             price: cleanPrice,
             quantity: cleanQty,
+            measure_value: cleanMeasureVal,
+            measure_unit: cleanMeasureUnit,
             category: cleanCategory,
             product_id: cleanProductId
           }
@@ -2849,6 +3325,8 @@ const listsFeature = {
               name: cleanName,
               price: cleanPrice,
               quantity: cleanQty,
+              measure_value: cleanMeasureVal,
+              measure_unit: cleanMeasureUnit,
               category: cleanCategory,
               product_id: cleanProductId
             };
@@ -2894,11 +3372,15 @@ const listsFeature = {
           extraImages = [...extraImages, ...uploadedExtra.map(m => m.url)];
         }
 
+        const rawMeasureVal = String(data.measure_value || '').trim();
+        const measureValue = rawMeasureVal !== '' ? Number(rawMeasureVal) : null;
         const payload = {
           name: String(data.name || '').trim(),
           description: String(data.description || '').trim(),
           price: Number(data.price || 0),
           quantity: String(data.quantity || '1').trim() || '1',
+          measure_value: measureValue,
+          measure_unit: measureValue ? String(data.measure_unit || '').trim() : '',
           is_pack: Boolean(document.getElementById('prod-is-pack')?.checked),
           category: String(data.category || 'General').trim() || 'General',
           barcode: String(data.barcode || '').trim(),

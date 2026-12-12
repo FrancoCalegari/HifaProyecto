@@ -1,5 +1,6 @@
 const { parseKeepList, normalizeText } = require('../lib/keep-importer');
 const { extractTextFromPdf } = require('../lib/pdf-text');
+const { normalizeMeasure } = require('../lib/helpers');
 
 function computeListTotals(db, listId, coupleId) {
   const items = db
@@ -16,7 +17,9 @@ const ITEM_WITH_PRODUCT_SELECT = `
          p.name AS product_name,
          p.image_url AS product_image_url,
          p.category AS product_category,
-         p.barcode AS product_barcode
+         p.barcode AS product_barcode,
+         p.measure_value AS product_measure_value,
+         p.measure_unit AS product_measure_unit
   FROM list_items li
   LEFT JOIN products p ON p.id = li.product_id
 `;
@@ -25,7 +28,7 @@ function resolveAccessibleProduct(db, rawProductId, coupleId) {
   const pid = Number(rawProductId);
   if (!Number.isInteger(pid) || pid <= 0) return null;
   return db
-    .prepare("SELECT id, name, category, image_url, barcode FROM products WHERE id = ? AND (couple_id = ? OR visibility = 'public')")
+    .prepare("SELECT id, name, category, image_url, barcode, measure_value, measure_unit FROM products WHERE id = ? AND (couple_id = ? OR visibility = 'public')")
     .get(pid, coupleId) || null;
 }
 
@@ -74,6 +77,13 @@ module.exports = async function handle(c) {
     const quantity = String(body.quantity ?? '1').trim() || '1';
     const linkedProduct = body.product_id ? resolveAccessibleProduct(db, body.product_id, coupleId) : null;
     const productId = linkedProduct ? linkedProduct.id : null;
+    let measure = normalizeMeasure(
+      body.measure_value ?? body.measureValue,
+      body.measure_unit ?? body.measureUnit
+    );
+    if (measure.measure_value === null && linkedProduct?.measure_value !== null && linkedProduct?.measure_value !== undefined) {
+      measure = normalizeMeasure(linkedProduct.measure_value, linkedProduct.measure_unit);
+    }
     const category =
       body.category !== undefined && String(body.category || '').trim()
         ? String(body.category).trim()
@@ -82,8 +92,8 @@ module.exports = async function handle(c) {
           : '';
 
     const info = db
-      .prepare('INSERT INTO list_items (list_id, couple_id, name, price, quantity, created_by, product_id, category) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(listId, coupleId, name, price, quantity, user.id, productId, category);
+      .prepare('INSERT INTO list_items (list_id, couple_id, name, price, quantity, measure_value, measure_unit, created_by, product_id, category) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(listId, coupleId, name, price, quantity, measure.measure_value, measure.measure_unit, user.id, productId, category);
 
     const item = db.prepare(`${ITEM_WITH_PRODUCT_SELECT} WHERE li.id = ?`).get(Number(info.lastInsertRowid));
     const listTotals = computeListTotals(db, listId, coupleId);
@@ -117,6 +127,27 @@ module.exports = async function handle(c) {
       price = Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
     }
     const quantity = body.quantity !== undefined ? String(body.quantity ?? '1').trim() || '1' : existing.quantity;
+    const hasMeasureInput =
+      body.measure_value !== undefined ||
+      body.measure_unit !== undefined ||
+      body.measureValue !== undefined ||
+      body.measureUnit !== undefined;
+    const resolvedMeasure = hasMeasureInput
+      ? normalizeMeasure(
+          body.measure_value !== undefined || body.measureValue !== undefined
+            ? (body.measure_value ?? body.measureValue)
+            : existing.measure_value,
+          body.measure_unit !== undefined || body.measureUnit !== undefined
+            ? (body.measure_unit ?? body.measureUnit)
+            : existing.measure_unit
+        )
+      : {
+          measure_value:
+            existing.measure_value !== null && existing.measure_value !== undefined && existing.measure_value !== ''
+              ? Number(existing.measure_value)
+              : null,
+          measure_unit: String(existing.measure_unit || '').trim()
+        };
     const checked = body.checked !== undefined ? (body.checked ? 1 : 0) : existing.checked;
     const category = body.category !== undefined ? String(body.category || '').trim() : (existing.category || '');
     let productId = existing.product_id ?? null;
@@ -129,10 +160,12 @@ module.exports = async function handle(c) {
       }
     }
 
-    db.prepare('UPDATE list_items SET name = ?, price = ?, quantity = ?, checked = ?, category = ?, product_id = ? WHERE id = ? AND couple_id = ?').run(
+    db.prepare('UPDATE list_items SET name = ?, price = ?, quantity = ?, measure_value = ?, measure_unit = ?, checked = ?, category = ?, product_id = ? WHERE id = ? AND couple_id = ?').run(
       name,
       price,
       quantity,
+      resolvedMeasure.measure_value,
+      resolvedMeasure.measure_unit,
       checked,
       category,
       productId,
@@ -174,6 +207,10 @@ module.exports = async function handle(c) {
     const price = Number.isFinite(parsedPrice) && parsedPrice >= 0 ? Math.round(parsedPrice * 100) / 100 : 0;
     const quantity =
       body?.quantity !== undefined ? String(body.quantity ?? '1').trim() || '1' : String(existing.quantity || '1').trim() || '1';
+    const resolvedMeasure =
+      body?.measure_value !== undefined || body?.measure_unit !== undefined || body?.measureValue !== undefined || body?.measureUnit !== undefined
+        ? normalizeMeasure(body?.measure_value ?? body?.measureValue, body?.measure_unit ?? body?.measureUnit)
+        : normalizeMeasure(existing.measure_value, existing.measure_unit);
     const rawCat = body?.category !== undefined ? String(body.category || '').trim() : String(existing.category || '').trim();
     const category = rawCat || 'General';
     const itemCategory = rawCat === 'General' && !existing.category ? '' : rawCat;
@@ -196,9 +233,9 @@ module.exports = async function handle(c) {
       const pInfo = db
         .prepare(`
           INSERT INTO products (
-            couple_id, created_by, name, description, price, quantity, is_pack,
+            couple_id, created_by, name, description, price, quantity, measure_value, measure_unit, is_pack,
             category, barcode, image_url, extra_images_json, visibility, ocr_raw_text, store_location
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `)
         .run(
           coupleId,
@@ -207,6 +244,8 @@ module.exports = async function handle(c) {
           description,
           price,
           quantity,
+          resolvedMeasure.measure_value,
+          resolvedMeasure.measure_unit,
           isPack,
           category,
           barcode,
@@ -219,8 +258,8 @@ module.exports = async function handle(c) {
       newProductId = Number(pInfo.lastInsertRowid);
 
       db.prepare(
-        'UPDATE list_items SET product_id = ?, name = ?, price = ?, quantity = ?, category = ? WHERE id = ? AND couple_id = ?'
-      ).run(newProductId, name, price, quantity, itemCategory, id, coupleId);
+        'UPDATE list_items SET product_id = ?, name = ?, price = ?, quantity = ?, measure_value = ?, measure_unit = ?, category = ? WHERE id = ? AND couple_id = ?'
+      ).run(newProductId, name, price, quantity, resolvedMeasure.measure_value, resolvedMeasure.measure_unit, itemCategory, id, coupleId);
 
       db.exec('COMMIT');
     } catch (err) {
@@ -232,6 +271,11 @@ module.exports = async function handle(c) {
     const createdProduct = {
       ...rawProd,
       price: Number(rawProd.price || 0),
+      measure_value:
+        rawProd.measure_value !== null && rawProd.measure_value !== undefined && rawProd.measure_value !== ''
+          ? Number(rawProd.measure_value)
+          : null,
+      measure_unit: String(rawProd.measure_unit || '').trim(),
       is_pack: Boolean(rawProd.is_pack),
       extra_images: (() => {
         try { return JSON.parse(rawProd.extra_images_json || '[]'); } catch { return []; }
@@ -247,6 +291,129 @@ module.exports = async function handle(c) {
       ok: true,
       product: createdProduct,
       item: updatedItem,
+      listTotals
+    });
+  }
+
+  // Exportar ítems seleccionados de una lista al catálogo de Productos (con origen/comercio)
+  const exportMatch = apiPath.match(/^\/api\/lists\/(\d+)\/export-to-products$/);
+  if (exportMatch && req.method === 'POST') {
+    const listId = Number(exportMatch[1]);
+    const list = db.prepare('SELECT * FROM lists WHERE id = ? AND couple_id = ?').get(listId, coupleId);
+    if (!list) return send(404, { error: 'Lista no encontrada.' });
+
+    const body = await c.body();
+    const storeLocation = String(body?.storeLocation ?? body?.origin ?? body?.store_location ?? '').trim();
+    const defaultVisibility = body?.defaultVisibility === 'public' ? 'public' : 'private';
+    const defaultCategory = String(body?.defaultCategory || '').trim();
+    const linkItems = body?.linkItems !== false;
+    const rawItems = Array.isArray(body?.items) ? body.items : [];
+
+    const selected = rawItems.filter(it => it && it.included !== false && String(it.name || '').trim());
+    if (selected.length === 0) {
+      return send(400, { error: 'Selecciona al menos un producto para exportar.' });
+    }
+
+    const insertProductStmt = db.prepare(`
+      INSERT INTO products (
+        couple_id, created_by, name, description, price, quantity, measure_value, measure_unit, is_pack,
+        category, barcode, image_url, extra_images_json, visibility, ocr_raw_text, store_location
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    const findItemStmt = db.prepare(
+      'SELECT id, product_id, category, measure_value, measure_unit FROM list_items WHERE id = ? AND list_id = ? AND couple_id = ?'
+    );
+    const linkItemStmt = db.prepare(
+      'UPDATE list_items SET product_id = ?, name = ?, price = ?, quantity = ?, measure_value = ?, measure_unit = ?, category = ? WHERE id = ? AND couple_id = ?'
+    );
+    const findProdByIdStmt = db.prepare('SELECT * FROM products WHERE id = ?');
+
+    let linkedCount = 0;
+    const createdProducts = [];
+
+    db.exec('BEGIN');
+    try {
+      for (const it of selected) {
+        const name = String(it.name || '').trim();
+        const parsedPrice = Number(it.price ?? 0);
+        const price = Number.isFinite(parsedPrice) && parsedPrice >= 0 ? Math.round(parsedPrice * 100) / 100 : 0;
+        const quantity = String(it.quantity ?? '1').trim() || '1';
+        const measure = normalizeMeasure(it.measure_value ?? it.measureValue, it.measure_unit ?? it.measureUnit);
+        const isPack = it.is_pack === true || it.is_pack === 1 || it.isPack === true ? 1 : 0;
+        const rawCat = String(it.category || defaultCategory || '').trim();
+        const category = rawCat || 'General';
+        const itemStore = String(it.storeLocation ?? it.origin ?? it.store_location ?? storeLocation).trim();
+        const visibility = it.visibility === 'public' || it.visibility === 'private' ? it.visibility : defaultVisibility;
+        const barcode = String(it.barcode ?? it.sku ?? '').trim();
+        const description =
+          String(it.description || '').trim() ||
+          (itemStore ? `Exportado desde lista "${list.name}" · Origen: ${itemStore}` : `Exportado desde lista "${list.name}"`);
+
+        const pInfo = insertProductStmt.run(
+          coupleId,
+          user.id,
+          name,
+          description,
+          price,
+          quantity,
+          measure.measure_value,
+          measure.measure_unit,
+          isPack,
+          category,
+          barcode,
+          '',
+          '[]',
+          visibility,
+          '',
+          itemStore
+        );
+        const newProdId = Number(pInfo.lastInsertRowid);
+
+        const itemId = Number(it.itemId || 0);
+        if (linkItems && itemId > 0) {
+          const existingItem = findItemStmt.get(itemId, listId, coupleId);
+          if (existingItem && !existingItem.product_id) {
+            const itemCategory = category === 'General' && !existingItem.category ? '' : category;
+            linkItemStmt.run(newProdId, name, price, quantity, measure.measure_value, measure.measure_unit, itemCategory, itemId, coupleId);
+            linkedCount++;
+          }
+        }
+
+        const rawProd = findProdByIdStmt.get(newProdId);
+        if (rawProd) {
+          createdProducts.push({
+            ...rawProd,
+            price: Number(rawProd.price || 0),
+            measure_value:
+              rawProd.measure_value !== null && rawProd.measure_value !== undefined && rawProd.measure_value !== ''
+                ? Number(rawProd.measure_value)
+                : null,
+            measure_unit: String(rawProd.measure_unit || '').trim(),
+            is_pack: Boolean(rawProd.is_pack),
+            extra_images: [],
+            visibility: rawProd.visibility === 'public' ? 'public' : 'private',
+            store_location: String(rawProd.store_location || '').trim(),
+            can_edit: true
+          });
+        }
+      }
+      db.exec('COMMIT');
+    } catch (err) {
+      try { db.exec('ROLLBACK'); } catch (_) {}
+      throw err;
+    }
+
+    const listItems = db
+      .prepare(`${ITEM_WITH_PRODUCT_SELECT} WHERE li.list_id = ? AND li.couple_id = ? ORDER BY li.checked ASC, li.id ASC`)
+      .all(listId, coupleId);
+    const listTotals = computeListTotals(db, listId, coupleId);
+
+    return send(201, {
+      ok: true,
+      exportedCount: createdProducts.length,
+      linkedCount,
+      products: createdProducts,
+      listItems,
       listTotals
     });
   }

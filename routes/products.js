@@ -1,12 +1,15 @@
-const { safeJson } = require('../lib/helpers');
+const { safeJson, normalizeMeasure, parseMeasureString } = require('../lib/helpers');
 const { normalizeText } = require('../lib/keep-importer');
 const { matchReceiptItemsWithCatalog } = require('../lib/receipt-scanner');
 
 function hydrateProduct(row, coupleId) {
   if (!row) return row;
+  const hasVal = row.measure_value !== null && row.measure_value !== undefined && row.measure_value !== '';
   return {
     ...row,
     price: Number(row.price || 0),
+    measure_value: hasVal && Number.isFinite(Number(row.measure_value)) ? Number(row.measure_value) : null,
+    measure_unit: String(row.measure_unit || '').trim(),
     is_pack: Boolean(row.is_pack),
     extra_images: safeJson(row.extra_images_json, []),
     visibility: row.visibility === 'public' ? 'public' : 'private',
@@ -148,9 +151,9 @@ module.exports = async function handle(c) {
 
     const insertStmt = db.prepare(`
       INSERT INTO products (
-        couple_id, created_by, name, description, price, quantity, is_pack,
+        couple_id, created_by, name, description, price, quantity, measure_value, measure_unit, is_pack,
         category, barcode, image_url, extra_images_json, visibility, ocr_raw_text, store_location
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     const findOwnedStmt = db.prepare('SELECT * FROM products WHERE id = ? AND couple_id = ?');
     const updateOwnedStmt = db.prepare(`
@@ -178,6 +181,17 @@ module.exports = async function handle(c) {
         const parsedPrice = Number(item.unitPrice ?? item.price ?? 0);
         const unitPrice = Number.isFinite(parsedPrice) && parsedPrice >= 0 ? Math.round(parsedPrice * 100) / 100 : 0;
         const quantity = String(item.quantity ?? '1').trim() || '1';
+        let { measure_value, measure_unit } = normalizeMeasure(
+          item.measure_value ?? item.measureValue,
+          item.measure_unit ?? item.measureUnit
+        );
+        if (measure_value === null) {
+          const parsedM = parseMeasureString(item.quantity || '');
+          if (parsedM.measure_value !== null) {
+            measure_value = parsedM.measure_value;
+            measure_unit = parsedM.measure_unit;
+          }
+        }
         const isPack = item.isPack === true || item.isPack === 1 || item.is_pack === true || item.is_pack === 1 ? 1 : 0;
         const category = String(item.category || 'General').trim() || 'General';
         const barcode = String(item.sku ?? item.barcode ?? '').trim();
@@ -212,6 +226,8 @@ module.exports = async function handle(c) {
           description,
           unitPrice,
           quantity,
+          measure_value,
+          measure_unit,
           isPack,
           category,
           barcode,
@@ -281,7 +297,7 @@ module.exports = async function handle(c) {
 
     const allRows = db
       .prepare(
-        `SELECT id, couple_id, name, description, price, quantity, is_pack, category, barcode, image_url, visibility, store_location, updated_at
+        `SELECT id, couple_id, name, description, price, quantity, measure_value, measure_unit, is_pack, category, barcode, image_url, visibility, store_location, updated_at
          FROM products
          WHERE couple_id = ? OR visibility = 'public'
          ORDER BY id DESC`
@@ -417,6 +433,10 @@ module.exports = async function handle(c) {
     const parsedPrice = Number(body.price);
     const price = Number.isFinite(parsedPrice) && parsedPrice >= 0 ? parsedPrice : 0;
     const quantity = String(body.quantity ?? '1').trim() || '1';
+    const { measure_value, measure_unit } = normalizeMeasure(
+      body.measure_value ?? body.measureValue,
+      body.measure_unit ?? body.measureUnit
+    );
     const isPack = body.is_pack === true || body.is_pack === 1 || body.is_pack === '1' || body.is_pack === 'on' ? 1 : 0;
     const category = String(body.category || 'General').trim() || 'General';
     const barcode = String(body.barcode || '').trim();
@@ -429,9 +449,9 @@ module.exports = async function handle(c) {
     const info = db
       .prepare(`
         INSERT INTO products (
-          couple_id, created_by, name, description, price, quantity, is_pack,
+          couple_id, created_by, name, description, price, quantity, measure_value, measure_unit, is_pack,
           category, barcode, image_url, extra_images_json, visibility, ocr_raw_text, store_location
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `)
       .run(
         coupleId,
@@ -440,6 +460,8 @@ module.exports = async function handle(c) {
         description,
         price,
         quantity,
+        measure_value,
+        measure_unit,
         isPack,
         category,
         barcode,
@@ -475,6 +497,27 @@ module.exports = async function handle(c) {
       price = Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
     }
     const quantity = body.quantity !== undefined ? String(body.quantity ?? '1').trim() || '1' : existing.quantity;
+    const hasMeasureInput =
+      body.measure_value !== undefined ||
+      body.measure_unit !== undefined ||
+      body.measureValue !== undefined ||
+      body.measureUnit !== undefined;
+    const resolvedMeasure = hasMeasureInput
+      ? normalizeMeasure(
+          body.measure_value !== undefined || body.measureValue !== undefined
+            ? (body.measure_value ?? body.measureValue)
+            : existing.measure_value,
+          body.measure_unit !== undefined || body.measureUnit !== undefined
+            ? (body.measure_unit ?? body.measureUnit)
+            : existing.measure_unit
+        )
+      : {
+          measure_value:
+            existing.measure_value !== null && existing.measure_value !== undefined && existing.measure_value !== ''
+              ? Number(existing.measure_value)
+              : null,
+          measure_unit: String(existing.measure_unit || '').trim()
+        };
     const isPack =
       body.is_pack !== undefined
         ? (body.is_pack === true || body.is_pack === 1 || body.is_pack === '1' || body.is_pack === 'on' ? 1 : 0)
@@ -492,7 +535,7 @@ module.exports = async function handle(c) {
 
     db.prepare(`
       UPDATE products SET
-        name = ?, description = ?, price = ?, quantity = ?, is_pack = ?, category = ?,
+        name = ?, description = ?, price = ?, quantity = ?, measure_value = ?, measure_unit = ?, is_pack = ?, category = ?,
         barcode = ?, image_url = ?, extra_images_json = ?, visibility = ?, ocr_raw_text = ?, store_location = ?,
         updated_at = datetime('now')
       WHERE id = ? AND couple_id = ?
@@ -501,6 +544,8 @@ module.exports = async function handle(c) {
       description,
       price,
       quantity,
+      resolvedMeasure.measure_value,
+      resolvedMeasure.measure_unit,
       isPack,
       category,
       barcode,

@@ -286,6 +286,40 @@ async function runEndpointAudit() {
         name: 'Item A Convertido', price: 250, category: 'Almacén'
       }, t1);
       expect(conv.status === 201 && conv.data.item.product_id === conv.data.product.id, 'POST convert-to-product failed');
+
+      const itPlain = await callApi(`/api/lists/${l.data.id}/items`, 'POST', {
+        name: 'Fideos Export',
+        price: 950,
+        quantity: '2',
+        measure_value: 500,
+        measure_unit: 'g'
+      }, t1);
+      const expRes = await callApi(`/api/lists/${l.data.id}/export-to-products`, 'POST', {
+        storeLocation: 'Tadicor',
+        items: [{
+          included: true,
+          itemId: itPlain.data.id,
+          name: 'Fideos Export 500g',
+          price: 950,
+          quantity: '2',
+          measure_value: 500,
+          measure_unit: 'g',
+          category: 'Almacén'
+        }]
+      }, t1);
+      expect(
+        expRes.status === 201 &&
+          expRes.data.exportedCount === 1 &&
+          expRes.data.linkedCount === 1 &&
+          expRes.data.products?.[0]?.store_location === 'Tadicor' &&
+          expRes.data.products?.[0]?.measure_value === 500 &&
+          expRes.data.products?.[0]?.measure_unit === 'g',
+        'POST /api/lists/:id/export-to-products failed'
+      );
+      if (expRes.data.products?.[0]?.id) {
+        await callApi(`/api/products/${expRes.data.products[0].id}`, 'DELETE', null, t1);
+      }
+
       const d1 = await callApi(`/api/list-items/${it.data.id}`, 'DELETE', null, t1);
       expect(d1.status === 200, 'DELETE list-item failed');
       const dl = await callApi(`/api/lists/${l.data.id}`, 'DELETE', null, t1);
