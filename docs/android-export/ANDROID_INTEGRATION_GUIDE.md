@@ -17,7 +17,7 @@ Esta documentación contiene toda la información necesaria para crear la aplica
 ```kotlin
 android {
     defaultConfig {
-        applicationId = "com.hifa.parejas"
+        applicationId = "com.example.hifa.franco.calegari"
         buildConfigField("String", "WEB_URL", "\"https://hifa-proyecto.vercel.app/\"")
         buildConfigField("String", "API_BASE_URL", "\"https://hifa-proyecto.vercel.app/api/v1/\"")
     }
@@ -483,7 +483,7 @@ Ejemplo de respuesta de `GET /api/v1/mobile/version?currentVersionCode=12&curren
 ```json
 {
   "ok": true,
-  "packageName": "com.hifa.parejas",
+  "packageName": "com.example.hifa.franco.calegari",
   "repositoryUrl": "https://github.com/FrancoCalegari/HIfa-Couple-App",
   "githubRepo": "FrancoCalegari/HIfa-Couple-App",
   "channel": "stable",
@@ -497,8 +497,8 @@ Ejemplo de respuesta de `GET /api/v1/mobile/version?currentVersionCode=12&curren
     "versionName": "1.3.0",
     "minSupportedVersionCode": 10,
     "mandatory": false,
-    "apkUrl": "https://github.com/FrancoCalegari/HIfa-Couple-App/releases/download/v1.3.0/hifa-parejas-v1.3.0.apk",
-    "fileName": "hifa-parejas-v1.3.0.apk",
+    "apkUrl": "https://github.com/FrancoCalegari/HIfa-Couple-App/releases/download/v1.3.0/HIfa-Couple-App-v1.3.0.apk",
+    "fileName": "HIfa-Couple-App-v1.3.0.apk",
     "sizeBytes": 24891204,
     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "changelog": "- Escaneo de tickets y mejoras generales.",
@@ -555,7 +555,7 @@ Permite descargar el APK en `cacheDir/updates/` (sin pedir permisos de almacenam
 ```kotlin
 android {
     defaultConfig {
-        applicationId = "com.hifa.parejas"
+        applicationId = "com.example.hifa.franco.calegari"
         val ciVersionCode = (project.findProperty("versionCode") as? String)?.toIntOrNull()
         val ciVersionName = (project.findProperty("versionName") as? String)?.takeIf { it.isNotBlank() }
         versionCode = ciVersionCode ?: 1
@@ -674,4 +674,9 @@ Pasos para activarlo en `HIfa-Couple-App`:
    - `ANDROID_KEY_ALIAS`
    - `ANDROID_KEY_PASSWORD`
    - `MOBILE_RELEASE_TOKEN` (el mismo secreto configurado en el backend)
-3. Cada vez que hagas `git tag v1.3.0 && git push origin v1.3.0` (o ejecutes **Run workflow** manualmente en Actions), GitHub compilará y firmará el APK, lo subirá al Release y notificará automáticamente a `POST /api/v1/mobile/releases/publish`.
+3. Cada vez que hagas `git tag v1.3.0 && git push origin v1.3.0` (o ejecutes **Run workflow** manualmente en Actions), GitHub compilará y firmará el APK (`HIfa-Couple-App-v1.3.0.apk`), lo subirá al Release y notificará automáticamente a `POST /api/v1/mobile/releases/publish`.
+
+> **Notas de compatibilidad con la app Android (`com.example.hifa.franco.calegari`, v1.1.6+):**
+> - **Auto-actualización OTA:** La app puede consultar directamente `https://api.github.com/repos/FrancoCalegari/HIfa-Couple-App/releases/latest` (con fallback a `/releases?per_page=5`), mientras `GET /api/v1/mobile/manifest` se mantiene 100% compatible y añade los campos informativos opcionales `min_supported_android_version`, `min_supported_android_version_code`, `latest_android_version`, `latest_android_version_code` y `android_releases_api`.
+> - **Calendario menstrual (`/api/v1/cycle/log` y `/api/v1/cycle`):** El backend acepta tanto `pill_status` como `contraceptive` (incluyendo `"doble"`, `"taken"`, `"missed"`, `"placebo"`, `"tomado"`, `"olvidado"`), guarda el valor intacto sin sobrescribirlo ni rechazarlo y devuelve ambos campos (`pill_status` y `contraceptive`) en cada registro de `GET /api/v1/cycle`; `PUT /api/v1/cycle/settings` también acepta `show_calibration_banner` y `showCalibrationBanner`.
+> - **Escaneo local de tickets (`POST /api/v1/products/scan-receipt/commit`):** Funciona de forma totalmente stateless sin requerir una llamada previa a `/api/v1/products/scan-receipt`, aceptando propiedades en `camelCase` o `snake_case`.

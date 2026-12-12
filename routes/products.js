@@ -142,9 +142,14 @@ module.exports = async function handle(c) {
       return send(400, { error: 'Envía un arreglo de ítems para guardar desde el ticket.' });
     }
 
-    const cleanStoreLocation = String(body.storeLocation || '').trim();
-    const defaultVisibility = body.defaultVisibility === 'public' ? 'public' : 'private';
-    const includedItems = rawItems.filter(it => it && it.included !== false && it.commitAction !== 'skip' && String(it.name || '').trim());
+    const cleanStoreLocation = String(body.storeLocation ?? body.store_location ?? body.store?.name ?? '').trim();
+    const rawDefaultVis = body.defaultVisibility ?? body.default_visibility;
+    const defaultVisibility = rawDefaultVis === 'public' ? 'public' : 'private';
+    const includedItems = rawItems.filter(it => {
+      if (!it || it.included === false) return false;
+      const action = String(it.commitAction ?? it.commit_action ?? 'create').trim().toLowerCase();
+      return action !== 'skip' && Boolean(String(it.name || '').trim());
+    });
     if (includedItems.length === 0) {
       return send(400, { error: 'Selecciona al menos un producto válido para guardar.' });
     }
@@ -178,7 +183,7 @@ module.exports = async function handle(c) {
           skippedCount++;
           continue;
         }
-        const parsedPrice = Number(item.unitPrice ?? item.price ?? 0);
+        const parsedPrice = Number(item.unitPrice ?? item.unit_price ?? item.price ?? 0);
         const unitPrice = Number.isFinite(parsedPrice) && parsedPrice >= 0 ? Math.round(parsedPrice * 100) / 100 : 0;
         const quantity = String(item.quantity ?? '1').trim() || '1';
         let { measure_value, measure_unit } = normalizeMeasure(
@@ -196,15 +201,16 @@ module.exports = async function handle(c) {
         const category = String(item.category || 'General').trim() || 'General';
         const barcode = String(item.sku ?? item.barcode ?? '').trim();
         const brand = String(item.brand || '').trim();
-        const itemStore = String(item.storeLocation ?? cleanStoreLocation).trim();
-        const rawName = String(item.rawName || item.ocr_raw_text || '').trim();
+        const itemStore = String(item.storeLocation ?? item.store_location ?? cleanStoreLocation).trim();
+        const rawName = String(item.rawName ?? item.raw_name ?? item.ocrRawText ?? item.ocr_raw_text ?? '').trim();
         const description =
           String(item.description || '').trim() ||
           [brand ? `Marca: ${brand}` : '', itemStore ? `Ticket: ${itemStore}` : ''].filter(Boolean).join(' · ');
         const visibility = item.visibility === 'public' || item.visibility === 'private' ? item.visibility : defaultVisibility;
 
-        const targetId = Number(item.matchedProductId || 0);
-        if (item.commitAction === 'update_price' && targetId > 0) {
+        const commitAction = String(item.commitAction ?? item.commit_action ?? 'create').trim().toLowerCase();
+        const targetId = Number(item.matchedProductId ?? item.matched_product_id ?? 0);
+        if (commitAction === 'update_price' && targetId > 0) {
           const owned = findOwnedStmt.get(targetId, coupleId);
           if (owned) {
             updateOwnedStmt.run(unitPrice, itemStore, targetId, coupleId);
@@ -213,7 +219,7 @@ module.exports = async function handle(c) {
             updatedCount++;
             continue;
           }
-          if (item.skipIfNotOwner) {
+          if (item.skipIfNotOwner || item.skip_if_not_owner) {
             skippedCount++;
             continue;
           }

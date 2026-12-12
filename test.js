@@ -470,12 +470,45 @@ async function runTests() {
     }, u1.token);
     assert.equal(doubleLogRes.log.contraceptive, 'doble');
 
-    // Verificar en GET /api/cycle
+    // Registrar día con pill_status (contrato Android) "doble", "taken" y "missed" sin sobrescribirlos
+    const androidDobleRes = await req('/api/v1/cycle/log', 'POST', {
+      date: '2026-11-17',
+      pill_status: 'doble',
+      intimacy: 0,
+      flow: 'ninguno',
+      is_period_start: 0,
+      notes: 'Sincronizado desde app Android'
+    }, u1.token);
+    assert.equal(androidDobleRes.log.pill_status, 'doble');
+    assert.equal(androidDobleRes.log.contraceptive, 'doble');
+
+    const androidTakenRes = await req('/api/v1/cycle/log', 'POST', {
+      date: '2026-11-18',
+      pill_status: 'taken',
+      intimacy: 0,
+      flow: 'ninguno'
+    }, u1.token);
+    assert.equal(androidTakenRes.log.pill_status, 'taken');
+
+    const androidBannerOff = await req('/api/v1/cycle/settings', 'PUT', {
+      show_calibration_banner: false
+    }, u1.token);
+    assert.equal(androidBannerOff.settings.show_calibration_banner, false);
+    assert.equal(androidBannerOff.settings.showCalibrationBanner, false);
+
+    // Verificar en GET /api/cycle que pill_status y contraceptive vuelven intactos
     const cycleWithLog = await req('/api/cycle?month=2026-11', 'GET', null, u2.token);
-    assert.equal(cycleWithLog.logs.length, 2);
+    assert.equal(cycleWithLog.logs.length, 4);
     assert.equal(cycleWithLog.logs[0].contraceptive, 'tomado');
+    assert.equal(cycleWithLog.logs[0].pill_status, 'tomado');
     assert.equal(cycleWithLog.logs[0].intimacy, 1);
     assert.equal(cycleWithLog.logs[1].contraceptive, 'doble');
+    assert.equal(cycleWithLog.logs[1].pill_status, 'doble');
+    assert.equal(cycleWithLog.logs[2].pill_status, 'doble');
+    assert.equal(cycleWithLog.logs[3].pill_status, 'taken');
+
+    await req('/api/v1/cycle/log/2026-11-17', 'DELETE', null, u1.token);
+    await req('/api/v1/cycle/log/2026-11-18', 'DELETE', null, u1.token);
 
     // Activar el análisis algorítmico tras un período de 3 meses / 3 ciclos
     const cycle3Months = await req('/api/cycle/settings', 'PUT', {
@@ -2115,9 +2148,14 @@ Jabón de manos`;
     assert.equal(checkCurrent.updateAvailable, false);
     assert.equal(checkCurrent.forceUpdate, false);
 
-    // Manifest móvil debe exponer bloque appUpdate con latest
+    // Manifest móvil debe exponer bloque appUpdate con latest y campos informativos opcionales
     const manifestOta = await req('/api/v1/mobile/manifest', 'GET');
+    assert.equal(manifestOta.packageName, 'com.example.hifa.franco.calegari');
     assert.equal(manifestOta.app.githubRepo, 'FrancoCalegari/HIfa-Couple-App');
+    assert.equal(manifestOta.latest_android_version, '1.3.0');
+    assert.equal(manifestOta.latest_android_version_code, 15);
+    assert.equal(manifestOta.min_supported_android_version_code, 13);
+    assert.equal(manifestOta.android_releases_api, 'https://api.github.com/repos/FrancoCalegari/HIfa-Couple-App/releases/latest');
     assert.equal(manifestOta.appUpdate.latest.versionCode, 15);
 
     // Endpoint de descarga responde 302 hacia el APK e incrementa downloadsCount
@@ -2141,6 +2179,36 @@ Jabón de manos`;
     const checkAfterRollback = await req('/api/v1/mobile/version?currentVersionCode=10', 'GET');
     assert.equal(checkAfterRollback.latest.versionCode, 12);
     assert.equal(checkAfterRollback.forceUpdate, false);
+
+    // ==================== TESTS: COMMIT DIRECTO DE TICKET DESDE PARSER LOCAL ANDROID ====================
+    const directCommitRes = await req(
+      '/api/v1/products/scan-receipt/commit',
+      'POST',
+      {
+        store_location: 'Tadicor Mendoza',
+        default_visibility: 'private',
+        items: [
+          {
+            name: 'Yerba Taragüí Local OCR',
+            unit_price: 4250.5,
+            quantity: '1',
+            measure_value: 1,
+            measure_unit: 'kg',
+            category: 'Almacén',
+            barcode: '7790387001122',
+            raw_name: 'YERBA TARAGUI 1KG',
+            commit_action: 'create'
+          }
+        ]
+      },
+      u1.token
+    );
+    assert.equal(directCommitRes.ok, true);
+    assert.equal(directCommitRes.createdCount, 1);
+    assert.equal(directCommitRes.products[0].store_location, 'Tadicor Mendoza');
+    assert.equal(directCommitRes.products[0].price, 4250.5);
+    assert.equal(directCommitRes.products[0].measure_value, 1);
+    assert.equal(directCommitRes.products[0].measure_unit, 'kg');
 
     console.log('✓ Todos los tests de Fase 1, Fase 2, Herramientas, Vercel Serverless, Backups y SpiderWebAPI pasaron correctamente.');
   } finally {

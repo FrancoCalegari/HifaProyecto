@@ -123,7 +123,7 @@ jobs:
             echo "No se encontró ningún archivo .apk generado."
             exit 1
           fi
-          APK_NAME="hifa-parejas-v${{ steps.ver.outputs.version_name }}.apk"
+          APK_NAME="HIfa-Couple-App-v${{ steps.ver.outputs.version_name }}.apk"
           mkdir -p dist-apk
           cp "$APK_SRC" "dist-apk/$APK_NAME"
           SHA256=$(sha256sum "dist-apk/$APK_NAME" | awk '{print $1}')

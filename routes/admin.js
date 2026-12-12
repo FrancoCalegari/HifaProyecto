@@ -230,7 +230,12 @@ module.exports = async function handle(c) {
     const cfg = getConfig();
     const latestRelease = getLatestRelease(db);
     const githubRepo = getConfiguredGithubRepo(cfg);
-    const jsonSpec = buildAndroidExportPayload(undefined, { latestRelease, githubRepo });
+    const jsonSpec = buildAndroidExportPayload(undefined, {
+      latestRelease,
+      githubRepo,
+      minSupportedAndroidVersion: cfg.min_supported_android_version,
+      minSupportedAndroidVersionCode: cfg.min_supported_android_version_code
+    });
     const markdownGuide = buildAndroidMarkdownGuide();
     return send(200, {
       ok: true,

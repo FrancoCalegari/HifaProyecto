@@ -12,7 +12,9 @@ module.exports = async function handle(c) {
     const cfg = getConfig();
     const spec = buildAndroidExportPayload(undefined, {
       latestRelease: getLatestRelease(db),
-      githubRepo: getConfiguredGithubRepo(cfg)
+      githubRepo: getConfiguredGithubRepo(cfg),
+      minSupportedAndroidVersion: cfg.min_supported_android_version,
+      minSupportedAndroidVersionCode: cfg.min_supported_android_version_code
     });
     return send(200, { ok: true, ...spec });
   }

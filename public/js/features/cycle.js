@@ -116,15 +116,16 @@ export async function renderCycleTab(container, ctx) {
     if (isPredOvulation) classes.push('cycle-cell-pred-ovulation');
     else if (isPredFertile) classes.push('cycle-cell-pred-fertile');
 
-    // Indicador de método anticonceptivo
+    // Indicador de método anticonceptivo (compatible con valores web y pill_status de Android)
+    const rawPill = String(log?.pill_status ?? log?.contraceptive ?? '').trim().toLowerCase();
     let pillHtml = '';
-    if (log?.contraceptive === 'tomado') {
+    if (rawPill === 'tomado' || rawPill === 'taken') {
       pillHtml = `<span class="cycle-pill-badge pill-taken" title="Anticonceptivo tomado"><i class="fa-solid fa-circle-check"></i> Tomado</span>`;
-    } else if (log?.contraceptive === 'doble') {
+    } else if (rawPill === 'doble' || rawPill === 'pastilla_doble') {
       pillHtml = `<span class="cycle-pill-badge pill-double" title="Pastilla doble: se tomaron 2 pastillas por olvido previo"><i class="fa-solid fa-pills"></i> Doble (×2)</span>`;
-    } else if (log?.contraceptive === 'olvidado') {
+    } else if (rawPill === 'olvidado' || rawPill === 'missed') {
       pillHtml = `<span class="cycle-pill-badge pill-forgotten" title="Anticonceptivo olvidado"><i class="fa-solid fa-circle-xmark"></i> Olvidado</span>`;
-    } else if (log?.contraceptive === 'placebo') {
+    } else if (rawPill === 'placebo') {
       pillHtml = `<span class="cycle-pill-badge pill-placebo" title="Placebo / descanso"><i class="fa-regular fa-circle"></i> Placebo</span>`;
     }
 
@@ -507,9 +508,18 @@ function openDayModal(dateStr) {
     (cachedCycleData?.allLogs || []).find(l => l.date === dateStr);
 
   // Setear formulario
+  const rawExistingPill = String(existingLog?.pill_status ?? existingLog?.contraceptive ?? '').trim().toLowerCase();
+  const mappedPillForForm =
+    rawExistingPill === 'taken'
+      ? 'tomado'
+      : rawExistingPill === 'missed'
+        ? 'olvidado'
+        : rawExistingPill === 'pastilla_doble'
+          ? 'doble'
+          : rawExistingPill;
   const contraceptiveRadios = document.querySelectorAll('#form-cycle-day-log input[name="contraceptive"]');
   contraceptiveRadios.forEach(r => {
-    r.checked = (r.value === (existingLog?.contraceptive || ''));
+    r.checked = (r.value === mappedPillForForm);
   });
 
   const flowRadios = document.querySelectorAll('#form-cycle-day-log input[name="flow"]');

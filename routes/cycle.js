@@ -1,6 +1,26 @@
 const { safeJson } = require('../lib/helpers');
 const { analyzeAndProjectMenstrual } = require('../lib/cycle');
 
+function normalizePillStatusInput(rawValue) {
+  const raw = String(rawValue ?? '').trim();
+  if (!raw) return '';
+  const lower = raw.toLowerCase();
+  if (['pastilla_doble', 'pastilla doble', 'doble', 'double'].includes(lower)) {
+    return 'doble';
+  }
+  return raw;
+}
+
+function hydrateCycleLog(row) {
+  if (!row) return null;
+  const pill = String(row.contraceptive || '').trim();
+  return {
+    ...row,
+    contraceptive: pill,
+    pill_status: pill
+  };
+}
+
 module.exports = async function handle(c) {
   const { req, apiPath, db, user, coupleId, send } = c;
 
@@ -19,16 +39,18 @@ module.exports = async function handle(c) {
     const monthParam = c.urlObj.searchParams.get('month') || new Date().toISOString().slice(0, 7);
     const logs = db
       .prepare('SELECT * FROM menstrual_logs WHERE couple_id = ? AND date LIKE ? ORDER BY date ASC')
-      .all(coupleId, `${monthParam}%`);
+      .all(coupleId, `${monthParam}%`)
+      .map(hydrateCycleLog);
 
     const allLogs = db
       .prepare('SELECT date, contraceptive, intimacy, flow, is_period_start, notes FROM menstrual_logs WHERE couple_id = ?')
-      .all(coupleId);
+      .all(coupleId)
+      .map(hydrateCycleLog);
 
     const today = new Date().toISOString().slice(0, 10);
-    const todayLog = db
-      .prepare('SELECT * FROM menstrual_logs WHERE couple_id = ? AND date = ?')
-      .get(coupleId, today) || null;
+    const todayLog = hydrateCycleLog(
+      db.prepare('SELECT * FROM menstrual_logs WHERE couple_id = ? AND date = ?').get(coupleId, today) || null
+    );
 
     const result = analyzeAndProjectMenstrual(coupleId, db, settings);
 
@@ -46,16 +68,13 @@ module.exports = async function handle(c) {
   // 2. Registrar o actualizar el día en el calendario de ciclo
   if (apiPath === '/api/cycle/log' && req.method === 'POST') {
     const body = await c.body();
-    const { date, contraceptive, intimacy, flow, is_period_start, notes } = body;
+    const { date, contraceptive, pill_status, pillStatus, intimacy, flow, is_period_start, notes } = body;
 
     if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
       return send(400, { error: 'Fecha válida requerida (formato YYYY-MM-DD).' });
     }
 
-    const rawContraceptive = String(contraceptive || '').trim();
-    const cleanContraceptive = ['pastilla_doble', 'pastilla doble', 'doble'].includes(rawContraceptive.toLowerCase())
-      ? 'doble'
-      : rawContraceptive;
+    const cleanContraceptive = normalizePillStatusInput(pill_status ?? pillStatus ?? contraceptive);
     const intimacyVal = (intimacy === true || intimacy === 1 || intimacy === '1') ? 1 : 0;
     const flowVal = ['ninguno', 'ligero', 'moderado', 'abundante'].includes(flow) ? flow : 'ninguno';
     const isStartVal = (is_period_start === true || is_period_start === 1 || is_period_start === '1') ? 1 : 0;
@@ -94,7 +113,9 @@ module.exports = async function handle(c) {
     const settingsAfter = safeJson(coupleAfter.menstrual_data_json, {});
     const projected = analyzeAndProjectMenstrual(coupleId, db, settingsAfter);
 
-    const savedLog = db.prepare('SELECT * FROM menstrual_logs WHERE couple_id = ? AND date = ?').get(coupleId, date);
+    const savedLog = hydrateCycleLog(
+      db.prepare('SELECT * FROM menstrual_logs WHERE couple_id = ? AND date = ?').get(coupleId, date)
+    );
     return send(200, { ok: true, log: savedLog, ...projected });
   }
 
@@ -136,6 +157,11 @@ module.exports = async function handle(c) {
       history: []
     });
 
+    const rawShowBanner =
+      body.showCalibrationBanner !== undefined
+        ? body.showCalibrationBanner
+        : body.show_calibration_banner;
+
     const nextSettings = {
       ...current,
       contraceptive_method: body.contraceptive_method || current.contraceptive_method || 'pastillas_28',
@@ -144,11 +170,11 @@ module.exports = async function handle(c) {
       lastStart: body.lastStart ?? current.lastStart ?? '',
       notes: body.notes ?? current.notes ?? '',
       showCalibrationBanner:
-        body.showCalibrationBanner !== undefined
+        rawShowBanner !== undefined
           ? Boolean(
-              body.showCalibrationBanner &&
-                body.showCalibrationBanner !== 'false' &&
-                body.showCalibrationBanner !== '0'
+              rawShowBanner &&
+                rawShowBanner !== 'false' &&
+                rawShowBanner !== '0'
             )
           : current.showCalibrationBanner !== undefined
             ? Boolean(current.showCalibrationBanner)
