@@ -231,13 +231,17 @@ function renderListAddFormHtml(l, suffix = '') {
         <input type="text" name="name" placeholder="Producto / ítem * (busca o escribe libre)" aria-label="Nombre del ítem" autocomplete="off" required>
         <input type="hidden" name="product_id" value="">
         <input type="hidden" name="category" value="">
-        <input type="hidden" name="measure_value" value="">
-        <input type="hidden" name="measure_unit" value="">
         <div class="list-item-linked-pill" data-linked-pill="${popoverKey}" hidden></div>
         <div class="list-item-suggest-popover" data-suggest-popover="${popoverKey}" role="listbox" aria-label="Coincidencias de productos" hidden></div>
       </div>
       <input type="number" name="price" step="0.01" min="0" placeholder="Precio" aria-label="Precio">
       <input type="text" name="quantity" value="1" placeholder="Cant." aria-label="Cantidad">
+      <div class="measure-input-group">
+        <input type="number" name="measure_value" step="0.01" min="0" placeholder="Gramos / Vol." aria-label="Peso o volumen">
+        <select name="measure_unit" aria-label="Unidad de medida">
+          ${renderMeasureSelectOptions('g')}
+        </select>
+      </div>
       <button type="submit" class="btn btn-primary" aria-label="Agregar ítem"><i class="fa-solid fa-plus"></i></button>
     </form>
   `;
@@ -1758,7 +1762,7 @@ ANSES -121.28"></textarea>
     const pidInput = form?.querySelector('input[name="product_id"]');
     const catInput = form?.querySelector('input[name="category"]');
     const mValInput = form?.querySelector('input[name="measure_value"]');
-    const mUnitInput = form?.querySelector('input[name="measure_unit"]');
+    const mUnitInput = form?.querySelector('[name="measure_unit"]');
     const pill = form?.querySelector(`[data-linked-pill="${popoverKey}"]`);
     const popover = form?.querySelector(`[data-suggest-popover="${popoverKey}"]`);
 
@@ -1771,7 +1775,7 @@ ANSES -121.28"></textarea>
     if (pidInput) pidInput.value = String(prod.id);
     if (catInput) catInput.value = prod.category && prod.category !== 'General' ? prod.category : '';
     if (mValInput) mValInput.value = prod.measure_value !== null && prod.measure_value !== undefined ? String(prod.measure_value) : '';
-    if (mUnitInput) mUnitInput.value = prod.measure_unit || '';
+    if (mUnitInput) mUnitInput.value = prod.measure_unit || 'g';
     if (pill) {
       pill.innerHTML = `<i class="fa-solid fa-link"></i> Producto vinculado <button type="button" class="list-unlink-mini" data-unlink-form="${popoverKey}" aria-label="Desvincular producto">×</button>`;
       pill.hidden = false;
@@ -1785,13 +1789,13 @@ ANSES -121.28"></textarea>
     const pidInput = form?.querySelector('input[name="product_id"]');
     const catInput = form?.querySelector('input[name="category"]');
     const mValInput = form?.querySelector('input[name="measure_value"]');
-    const mUnitInput = form?.querySelector('input[name="measure_unit"]');
+    const mUnitInput = form?.querySelector('[name="measure_unit"]');
     const pill = form?.querySelector(`[data-linked-pill="${popoverKey}"]`);
     if (nameInput) delete nameInput.dataset.linkedProdName;
     if (pidInput) pidInput.value = '';
     if (catInput) catInput.value = '';
     if (mValInput) mValInput.value = '';
-    if (mUnitInput) mUnitInput.value = '';
+    if (mUnitInput) mUnitInput.value = 'g';
     if (pill) {
       pill.hidden = true;
       pill.innerHTML = '';
@@ -3259,14 +3263,18 @@ const listsFeature = {
       const submitBtn = form.querySelector('button[type="submit"]');
       if (submitBtn) submitBtn.disabled = true;
       try {
+        const parsedMeasureVal = String(data.measure_value ?? '').trim() !== '' ? Number(data.measure_value) : null;
+        const measureValue = Number.isFinite(parsedMeasureVal) && parsedMeasureVal > 0 ? parsedMeasureVal : null;
+        const measureUnit = measureValue ? String(data.measure_unit || 'g').trim() : '';
+
         const res = await api(`/api/lists/${listId}/items`, {
           method: 'POST',
           body: {
             name,
             price: data.price,
             quantity: data.quantity,
-            measure_value: data.measure_value ? Number(data.measure_value) : null,
-            measure_unit: data.measure_unit || '',
+            measure_value: measureValue,
+            measure_unit: measureUnit,
             ...(data.product_id ? { product_id: Number(data.product_id), category: data.category || '' } : {})
           }
         });
