@@ -35,13 +35,13 @@ let receiptPreviewFilter = 'all'; // 'all' | 'new' | 'diff'
 let exportListDraft = null;
 
 const MEASURE_UNIT_OPTIONS = [
-  { value: '', label: '—' },
-  { value: 'g', label: 'g (gramos)' },
-  { value: 'kg', label: 'kg (kilos)' },
-  { value: 'ml', label: 'ml' },
-  { value: 'L', label: 'L (litros)' },
-  { value: 'cc', label: 'cc' },
-  { value: 'un', label: 'un (unidades)' }
+  { value: '', label: '—', shortLabel: '—' },
+  { value: 'g', label: 'g (gramos)', shortLabel: 'g' },
+  { value: 'kg', label: 'kg (kilos)', shortLabel: 'kg' },
+  { value: 'ml', label: 'ml', shortLabel: 'ml' },
+  { value: 'L', label: 'L (litros)', shortLabel: 'L' },
+  { value: 'cc', label: 'cc', shortLabel: 'cc' },
+  { value: 'un', label: 'un (unidades)', shortLabel: 'un' }
 ];
 
 function formatMeasureLabel(value, unit) {
@@ -52,10 +52,10 @@ function formatMeasureLabel(value, unit) {
   return `${num} ${cleanUnit}`;
 }
 
-function renderMeasureSelectOptions(selectedUnit = '') {
+function renderMeasureSelectOptions(selectedUnit = '', { compact = false } = {}) {
   const clean = String(selectedUnit || '').trim();
   return MEASURE_UNIT_OPTIONS.map(
-    opt => `<option value="${escapeHtml(opt.value)}" ${opt.value === clean ? 'selected' : ''}>${escapeHtml(opt.label)}</option>`
+    opt => `<option value="${escapeHtml(opt.value)}" ${opt.value === clean ? 'selected' : ''}>${escapeHtml(compact ? opt.shortLabel : opt.label)}</option>`
   ).join('');
 }
 
@@ -237,9 +237,9 @@ function renderListAddFormHtml(l, suffix = '') {
       <input type="number" name="price" step="0.01" min="0" placeholder="Precio" aria-label="Precio">
       <input type="text" name="quantity" value="1" placeholder="Cant." aria-label="Cantidad">
       <div class="measure-input-group">
-        <input type="number" name="measure_value" step="0.01" min="0" placeholder="Gramos / Vol." aria-label="Peso o volumen">
+        <input type="number" name="measure_value" step="0.01" min="0" placeholder="Gramos" aria-label="Peso o volumen">
         <select name="measure_unit" aria-label="Unidad de medida">
-          ${renderMeasureSelectOptions('g')}
+          ${renderMeasureSelectOptions('g', { compact: true })}
         </select>
       </div>
       <button type="submit" class="btn btn-primary" aria-label="Agregar ítem"><i class="fa-solid fa-plus"></i></button>

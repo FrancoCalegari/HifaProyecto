@@ -2383,8 +2383,17 @@ h2 {
   width: 100%;
 }
 
+.list-item-form-grid .measure-input-group input[name="measure_value"] {
+  flex: 1 1 78px;
+  min-width: 72px;
+}
+
 .list-item-form-grid .measure-input-group select {
-  min-width: 66px;
+  flex: 0 0 auto;
+  width: 66px;
+  min-width: 60px;
+  max-width: 78px;
+  padding-inline: 0.45rem;
 }
 
 .list-item-form-grid button[type="submit"] {
@@ -2448,7 +2457,7 @@ h2 {
 
 @media (min-width: 681px) {
   #dialog-view-list .list-item-form-grid {
-    grid-template-columns: minmax(190px, 2fr) minmax(88px, 0.8fr) minmax(68px, 0.6fr) minmax(136px, 1.05fr) auto;
+    grid-template-columns: minmax(175px, 2fr) minmax(84px, 0.78fr) minmax(64px, 0.56fr) minmax(168px, 1.28fr) auto;
     gap: 0.5rem;
     align-items: start;
   }
@@ -2594,15 +2603,16 @@ h2 {
 }
 
 .measure-input-group input {
-  flex: 1;
-  min-width: 0;
+  flex: 1 1 72px;
+  min-width: 64px;
   margin: 0;
 }
 
 .measure-input-group select {
-  flex: 0 0 auto;
+  flex: 0 1 auto;
   width: auto;
-  min-width: 72px;
+  min-width: 64px;
+  max-width: 120px;
   margin: 0;
 }
 
