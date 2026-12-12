@@ -12,6 +12,7 @@ module.exports = async function handle(c) {
       periodDays: 5,
       cycleDays: 28,
       contraceptive_method: 'pastillas_28',
+      showCalibrationBanner: true,
       history: []
     });
 
@@ -51,7 +52,10 @@ module.exports = async function handle(c) {
       return send(400, { error: 'Fecha válida requerida (formato YYYY-MM-DD).' });
     }
 
-    const cleanContraceptive = String(contraceptive || '').trim();
+    const rawContraceptive = String(contraceptive || '').trim();
+    const cleanContraceptive = ['pastilla_doble', 'pastilla doble', 'doble'].includes(rawContraceptive.toLowerCase())
+      ? 'doble'
+      : rawContraceptive;
     const intimacyVal = (intimacy === true || intimacy === 1 || intimacy === '1') ? 1 : 0;
     const flowVal = ['ninguno', 'ligero', 'moderado', 'abundante'].includes(flow) ? flow : 'ninguno';
     const isStartVal = (is_period_start === true || is_period_start === 1 || is_period_start === '1') ? 1 : 0;
@@ -128,6 +132,7 @@ module.exports = async function handle(c) {
       periodDays: 5,
       cycleDays: 28,
       contraceptive_method: 'pastillas_28',
+      showCalibrationBanner: true,
       history: []
     });
 
@@ -138,6 +143,16 @@ module.exports = async function handle(c) {
       periodDays: body.periodDays !== undefined ? Number(body.periodDays) : Number(current.periodDays || 5),
       lastStart: body.lastStart ?? current.lastStart ?? '',
       notes: body.notes ?? current.notes ?? '',
+      showCalibrationBanner:
+        body.showCalibrationBanner !== undefined
+          ? Boolean(
+              body.showCalibrationBanner &&
+                body.showCalibrationBanner !== 'false' &&
+                body.showCalibrationBanner !== '0'
+            )
+          : current.showCalibrationBanner !== undefined
+            ? Boolean(current.showCalibrationBanner)
+            : true,
       history: Array.isArray(body.history) ? body.history : current.history || []
     };
 

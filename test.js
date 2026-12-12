@@ -424,16 +424,26 @@ async function runTests() {
     assert.equal(cycleInit.month, '2026-11');
     assert.equal(cycleInit.analysis.algorithmActive, false);
     assert.ok(cycleInit.analysis.cyclesRecorded < 3);
+    assert.equal(cycleInit.settings.showCalibrationBanner, true);
 
-    // Configurar método anticonceptivo
+    // Configurar método anticonceptivo y ocultar cartel de calibración algorítmica
     const cycleCfg = await req('/api/cycle/settings', 'PUT', {
       contraceptive_method: 'pastillas_28',
       cycleDays: 29,
       periodDays: 5,
-      lastStart: '2026-11-01'
+      lastStart: '2026-11-01',
+      showCalibrationBanner: false
     }, u2.token);
     assert.equal(cycleCfg.settings.contraceptive_method, 'pastillas_28');
     assert.equal(cycleCfg.settings.cycleDays, 29);
+    assert.equal(cycleCfg.settings.showCalibrationBanner, false);
+
+    // Reactivar cartel de calibración sin alterar el resto de parámetros
+    const cycleCfgShow = await req('/api/cycle/settings', 'PUT', {
+      showCalibrationBanner: true
+    }, u1.token);
+    assert.equal(cycleCfgShow.settings.showCalibrationBanner, true);
+    assert.equal(cycleCfgShow.settings.cycleDays, 29);
 
     // Registrar un día con anticonceptivo tomado, relaciones sexuales 🔥 y flujo ligero 💧
     const logRes = await req('/api/cycle/log', 'POST', {
@@ -449,11 +459,23 @@ async function runTests() {
     assert.equal(logRes.log.intimacy, 1);
     assert.equal(logRes.log.flow, 'ligero');
 
+    // Registrar día con pastilla doble (reposición por olvido en días previos)
+    const doubleLogRes = await req('/api/cycle/log', 'POST', {
+      date: '2026-11-16',
+      contraceptive: 'doble',
+      intimacy: 0,
+      flow: 'ninguno',
+      is_period_start: 0,
+      notes: 'Pastilla doble por olvido de ayer'
+    }, u1.token);
+    assert.equal(doubleLogRes.log.contraceptive, 'doble');
+
     // Verificar en GET /api/cycle
     const cycleWithLog = await req('/api/cycle?month=2026-11', 'GET', null, u2.token);
-    assert.equal(cycleWithLog.logs.length, 1);
+    assert.equal(cycleWithLog.logs.length, 2);
     assert.equal(cycleWithLog.logs[0].contraceptive, 'tomado');
     assert.equal(cycleWithLog.logs[0].intimacy, 1);
+    assert.equal(cycleWithLog.logs[1].contraceptive, 'doble');
 
     // Activar el análisis algorítmico tras un período de 3 meses / 3 ciclos
     const cycle3Months = await req('/api/cycle/settings', 'PUT', {
@@ -469,8 +491,9 @@ async function runTests() {
     assert.ok(cycle3Months.projections.nextPeriodStart.length === 10);
     assert.ok(cycle3Months.projections.ovulationDate.length === 10);
 
-    // Borrar registro de un día
+    // Borrar registros de prueba
     await req('/api/cycle/log/2026-11-15', 'DELETE', null, u1.token);
+    await req('/api/cycle/log/2026-11-16', 'DELETE', null, u1.token);
     const cycleAfterDel = await req('/api/cycle?month=2026-11', 'GET', null, u1.token);
     assert.equal(cycleAfterDel.logs.length, 0);
 

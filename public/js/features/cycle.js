@@ -120,6 +120,8 @@ export async function renderCycleTab(container, ctx) {
     let pillHtml = '';
     if (log?.contraceptive === 'tomado') {
       pillHtml = `<span class="cycle-pill-badge pill-taken" title="Anticonceptivo tomado"><i class="fa-solid fa-circle-check"></i> Tomado</span>`;
+    } else if (log?.contraceptive === 'doble') {
+      pillHtml = `<span class="cycle-pill-badge pill-double" title="Pastilla doble: se tomaron 2 pastillas por olvido previo"><i class="fa-solid fa-pills"></i> Doble (×2)</span>`;
     } else if (log?.contraceptive === 'olvidado') {
       pillHtml = `<span class="cycle-pill-badge pill-forgotten" title="Anticonceptivo olvidado"><i class="fa-solid fa-circle-xmark"></i> Olvidado</span>`;
     } else if (log?.contraceptive === 'placebo') {
@@ -189,6 +191,7 @@ export async function renderCycleTab(container, ctx) {
   const isAlgoReady = Boolean(analysis?.algorithmActive);
   const cyclesCount = analysis?.cyclesRecorded || 0;
   const progressPercent = Math.min(100, Math.round((cyclesCount / 3) * 100));
+  const showCalibrationBanner = settings?.showCalibrationBanner !== false;
 
   let algoBannerHtml = '';
   if (isAlgoReady) {
@@ -220,7 +223,7 @@ export async function renderCycleTab(container, ctx) {
         </div>
       </section>
     `;
-  } else {
+  } else if (showCalibrationBanner) {
     algoBannerHtml = `
       <section class="card cycle-algo-card algo-learning">
         <div class="cycle-algo-head">
@@ -228,7 +231,10 @@ export async function renderCycleTab(container, ctx) {
             <span class="badge" style="background:#fef3c7; color:#92400e; border:1px solid #fde68a;"><i class="fa-solid fa-hourglass-half"></i> Calibración Algorítmica (${cyclesCount}/3 ciclos)</span>
             <strong>Período de aprendizaje en curso</strong>
           </div>
-          <button type="button" class="btn btn-sm btn-primary" data-action="cycle-open-settings"><i class="fa-solid fa-gear"></i> Cargar Períodos Anteriores</button>
+          <div style="display:flex; align-items:center; gap:0.4rem; flex-wrap:wrap;">
+            <button type="button" class="btn btn-sm btn-primary" data-action="cycle-open-settings"><i class="fa-solid fa-gear"></i> Cargar Períodos Anteriores</button>
+            <button type="button" class="btn btn-sm" data-action="cycle-toggle-calibration-banner" data-show="0" title="Ocultar cartel de calibración algorítmica"><i class="fa-regular fa-eye-slash"></i> Ocultar</button>
+          </div>
         </div>
         <p class="text-muted" style="margin-block:0.5rem; font-size:0.92rem;">
           El algoritmo requiere al menos <strong>3 ciclos menstruales (un período de 3 meses)</strong> para aprender el patrón biológico individual de la pareja y calcular con precisión estadística las próximas fechas de menstruación y ovulación.
@@ -260,6 +266,7 @@ export async function renderCycleTab(container, ctx) {
           </div>
           <div style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap;">
             <button type="button" class="btn btn-primary" data-action="cycle-log-today"><i class="fa-solid fa-plus"></i> Registrar Hoy</button>
+            ${!isAlgoReady && !showCalibrationBanner ? `<button type="button" class="btn btn-sm" data-action="cycle-toggle-calibration-banner" data-show="1" title="Mostrar cartel de calibración algorítmica"><i class="fa-solid fa-hourglass-half"></i> Ver calibración (${cyclesCount}/3)</button>` : ''}
             <button type="button" class="btn" data-action="cycle-open-settings"><i class="fa-solid fa-gear"></i> Método y Ajustes</button>
           </div>
         </div>
@@ -281,6 +288,7 @@ export async function renderCycleTab(container, ctx) {
           <!-- Leyenda Visual -->
           <div class="cycle-legend">
             <span class="legend-item"><i class="fa-solid fa-circle" style="color:#22c55e; font-size:0.7em;"></i> Tomado</span>
+            <span class="legend-item"><i class="fa-solid fa-pills" style="color:#f59e0b; font-size:0.85em;"></i> Pastilla doble</span>
             <span class="legend-item"><i class="fa-solid fa-circle" style="color:#ef4444; font-size:0.7em;"></i> Olvidado</span>
             <span class="legend-item"><i class="fa-regular fa-circle" style="color:#94a3b8; font-size:0.7em;"></i> Placebo</span>
             <span class="legend-item"><i class="fa-solid fa-fire" style="color:#ef4444;"></i> Intimidad</span>
@@ -344,6 +352,10 @@ export async function renderCycleTab(container, ctx) {
               <input type="radio" name="contraceptive" value="tomado">
               <span class="btn-visual"><i class="fa-solid fa-circle-check" style="color:#22c55e;"></i> Tomado</span>
             </label>
+            <label class="cycle-radio-btn" title="Se tomaron 2 pastillas ese día por olvido el día o días anteriores">
+              <input type="radio" name="contraceptive" value="doble">
+              <span class="btn-visual"><i class="fa-solid fa-pills" style="color:#f59e0b;"></i> Pastilla doble (×2)</span>
+            </label>
             <label class="cycle-radio-btn">
               <input type="radio" name="contraceptive" value="olvidado">
               <span class="btn-visual"><i class="fa-solid fa-circle-xmark" style="color:#ef4444;"></i> Olvidado</span>
@@ -357,6 +369,7 @@ export async function renderCycleTab(container, ctx) {
               <span class="btn-visual"><i class="fa-solid fa-minus"></i> Sin Registro</span>
             </label>
           </div>
+          <small class="text-muted" style="display:block; margin-top:0.35rem;">Usa <strong>Pastilla doble (×2)</strong> cuando ese día se tomaron dos pastillas por olvido en días anteriores.</small>
         </div>
 
         <!-- Relaciones Íntimas -->
@@ -461,6 +474,13 @@ export async function renderCycleTab(container, ctx) {
           <small class="text-muted"><i class="fa-regular fa-lightbulb"></i> <strong>Tip:</strong> Si ingresas las fechas de tus últimos 3 meses, ¡el algoritmo predictivo inteligente se activará de inmediato!</small>
         </div>
 
+        <div class="field" style="margin-top:0.75rem;">
+          <label style="display:flex; align-items:center; gap:0.5rem; cursor:pointer; padding:0.5rem; background:var(--surface-alt); border-radius:8px; border:1px solid var(--border);">
+            <input type="checkbox" id="cfg-show-calibration-banner" name="showCalibrationBanner" value="1" ${showCalibrationBanner ? 'checked' : ''} style="width:1.15rem; height:1.15rem;">
+            <span><strong>Mostrar cartel de "Calibración Algorítmica"</strong> en el dashboard del calendario menstrual</span>
+          </label>
+        </div>
+
         <div style="display:flex; justify-content:flex-end; gap:0.5rem; margin-top:1.25rem;">
           <button type="button" class="btn" data-action="cycle-close-settings">Cancelar</button>
           <button type="submit" class="btn btn-primary">Guardar Configuración</button>
@@ -558,6 +578,15 @@ export default {
       const todayStr = new Date().toISOString().slice(0, 10);
       openDayModal(todayStr);
     },
+    'cycle-toggle-calibration-banner': async (ctx, el) => {
+      const showVal = el.dataset.show === '1' ? true : el.dataset.show === '0' ? false : !(cachedCycleData?.settings?.showCalibrationBanner !== false);
+      await api('/api/cycle/settings', {
+        method: 'PUT',
+        body: { showCalibrationBanner: showVal }
+      });
+      ctx.showStatus(showVal ? 'Cartel de calibración algorítmica visible.' : 'Cartel de calibración algorítmica oculto.');
+      await ctx.refresh();
+    },
     'cycle-delete-day-log': async (ctx) => {
       if (!currentDaySelected) return;
       if (!confirm(`¿Borrar el registro del día ${currentDaySelected}?`)) return;
@@ -632,6 +661,7 @@ export default {
           cycleDays: Number(data.cycleDays || 28),
           periodDays: Number(data.periodDays || 5),
           lastStart: data.lastStart || '',
+          showCalibrationBanner: Boolean(document.getElementById('cfg-show-calibration-banner')?.checked),
           history: historyList
         };
 
