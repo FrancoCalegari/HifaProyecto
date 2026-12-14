@@ -532,6 +532,16 @@ async function runEndpointAudit() {
 
       const pd = await callApi(`/api/plans/${p1.data.id}`, 'DELETE', null, t1);
       expect(pd.status === 200, 'DELETE /api/plans/:id failed');
+
+      // Kamasutra Dice Game (GET catalog + POST 2D roll + PATCH + DELETE)
+      const gmGet = await callApi('/api/v1/games/kamasutra', 'GET', null, t1);
+      expect(gmGet.status === 200 && gmGet.data?.poses?.length === 20, 'GET /api/v1/games/kamasutra failed');
+      const gmRoll = await callApi('/api/v1/games/kamasutra/roll', 'POST', { diceCount: 2 }, t1);
+      expect(gmRoll.status === 201 && gmRoll.data?.diceCount === 2 && gmRoll.data?.roll?.id, 'POST /api/v1/games/kamasutra/roll failed');
+      const gmPatch = await callApi(`/api/v1/games/kamasutra/rolls/${gmRoll.data.roll.id}`, 'PATCH', { liked: true, completed: true }, t1);
+      expect(gmPatch.status === 200 && gmPatch.data?.roll?.liked === true, 'PATCH /api/v1/games/kamasutra/rolls/:id failed');
+      const gmDel = await callApi(`/api/v1/games/kamasutra/rolls/${gmRoll.data.roll.id}`, 'DELETE', null, t1);
+      expect(gmDel.status === 200, 'DELETE /api/v1/games/kamasutra/rolls/:id failed');
     });
 
     // 12. Cycle & Menstrual (including negative cycleDays guard!)

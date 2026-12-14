@@ -217,6 +217,14 @@ class AuthInterceptor(private val tokenProvider: () -> String?) : Interceptor {
 | `DELETE` | `/api/v1/cycle/log/:id` | Bearer | Eliminar registro de ciclo |
 | `PUT` | `/api/v1/cycle/settings` | Bearer | Configurar duración y preferencias de ciclo |
 
+### games
+| Método | Ruta | Auth | Descripción |
+|---|---|---|---|
+| `GET` | `/api/v1/games/kamasutra` | Bearer | Catálogo de 20 poses Kamasutra (`common`, `rare`, `epic`, `legendary`), tabla de dados 1D/2D, colección e historial |
+| `POST` | `/api/v1/games/kamasutra/roll` | Bearer | Body `{ "diceCount": 1 \| 2 }`: tira 1 o 2 dados ponderados y devuelve tarjeta + estadísticas |
+| `PATCH` | `/api/v1/games/kamasutra/rolls/:id` | Bearer | Marcar `liked` / `completed` en una tirada |
+| `DELETE` | `/api/v1/games/kamasutra/rolls/:id` | Bearer | Eliminar tirada del historial |
+
 ---
 
 ## 6. Escaneo Multi-Foto de Tickets (Productos) en Android

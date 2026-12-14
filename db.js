@@ -373,10 +373,28 @@ function initDb(customDataDir) {
       UNIQUE(platform, channel, version_code)
     );
 
+    CREATE TABLE IF NOT EXISTS game_rolls (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      couple_id INTEGER NOT NULL,
+      user_id INTEGER NOT NULL,
+      game_type TEXT NOT NULL DEFAULT 'kamasutra_dice',
+      dice_count INTEGER DEFAULT 1,
+      dice_values_json TEXT DEFAULT '[]',
+      dice_value INTEGER NOT NULL,
+      rarity TEXT NOT NULL,
+      pose_key TEXT NOT NULL,
+      pose_name TEXT NOT NULL,
+      duration_minutes INTEGER NOT NULL,
+      liked INTEGER DEFAULT 0,
+      completed INTEGER DEFAULT 0,
+      created_at TEXT DEFAULT (datetime('now'))
+    );
+
     CREATE INDEX IF NOT EXISTS idx_menstrual_logs_couple_date ON menstrual_logs(couple_id, date);
     CREATE INDEX IF NOT EXISTS idx_products_barcode ON products(barcode);
     CREATE INDEX IF NOT EXISTS idx_products_couple ON products(couple_id);
     CREATE INDEX IF NOT EXISTS idx_mobile_releases_lookup ON mobile_releases(platform, channel, is_active, version_code);
+    CREATE INDEX IF NOT EXISTS idx_game_rolls_couple ON game_rolls(couple_id, id);
   `);
 
   // Migración para bases ya existentes
@@ -389,6 +407,8 @@ function initDb(customDataDir) {
   try { db.exec("ALTER TABLE products ADD COLUMN measure_unit TEXT DEFAULT ''"); } catch (_) {}
   try { db.exec('ALTER TABLE list_items ADD COLUMN measure_value REAL DEFAULT NULL'); } catch (_) {}
   try { db.exec("ALTER TABLE list_items ADD COLUMN measure_unit TEXT DEFAULT ''"); } catch (_) {}
+  try { db.exec('ALTER TABLE game_rolls ADD COLUMN dice_count INTEGER DEFAULT 1'); } catch (_) {}
+  try { db.exec("ALTER TABLE game_rolls ADD COLUMN dice_values_json TEXT DEFAULT '[]'"); } catch (_) {}
   const planMigrations = [
     "ALTER TABLE weekly_plans ADD COLUMN description TEXT DEFAULT ''",
     "ALTER TABLE weekly_plans ADD COLUMN location TEXT DEFAULT ''",

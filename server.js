@@ -42,7 +42,8 @@ const coupleRoutes = [
   require('./routes/cravings'),
   require('./routes/capsules'),
   require('./routes/goals'),
-  require('./routes/notebooks')
+  require('./routes/notebooks'),
+  require('./routes/games')
 ];
 
 async function runRoutes(routes, c) {

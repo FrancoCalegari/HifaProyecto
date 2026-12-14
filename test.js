@@ -2210,6 +2210,55 @@ Jabón de manos`;
     assert.equal(directCommitRes.products[0].measure_value, 1);
     assert.equal(directCommitRes.products[0].measure_unit, 'kg');
 
+    // ==================== TESTS: JUEGOS — DADO KAMASUTRA (1 Y 2 DADOS, COLECCIÓN E HISTORIAL) ====================
+    const gamesInit = await req('/api/v1/games/kamasutra', 'GET', null, u1.token);
+    assert.equal(gamesInit.ok, true);
+    assert.equal(gamesInit.poses.length, 20);
+    assert.equal(gamesInit.collectionStats.totalPoses, 20);
+    assert.equal(gamesInit.poses.filter(p => p.rarity === 'common').length, 5);
+    assert.equal(gamesInit.poses.filter(p => p.rarity === 'rare').length, 5);
+    assert.equal(gamesInit.poses.filter(p => p.rarity === 'epic').length, 5);
+    assert.equal(gamesInit.poses.filter(p => p.rarity === 'legendary').length, 5);
+    assert.ok(gamesInit.diceTables.oneDie['6'].legendary > gamesInit.diceTables.oneDie['1'].legendary);
+    assert.ok(gamesInit.diceTables.twoDice['12'].legendary > gamesInit.diceTables.twoDice['2'].legendary);
+
+    const roll1D = await req('/api/v1/games/kamasutra/roll', 'POST', { diceCount: 1 }, u1.token);
+    assert.equal(roll1D.ok, true);
+    assert.equal(roll1D.diceCount, 1);
+    assert.equal(roll1D.diceValues.length, 1);
+    assert.ok(roll1D.diceValue >= 1 && roll1D.diceValue <= 6);
+    assert.ok(['common', 'rare', 'epic', 'legendary'].includes(roll1D.rarity));
+    assert.ok(roll1D.pose && roll1D.pose.instructions.length > 10);
+
+    const roll2D = await req('/api/v1/games/kamasutra/roll', 'POST', { diceCount: 2 }, u2.token);
+    assert.equal(roll2D.ok, true);
+    assert.equal(roll2D.diceCount, 2);
+    assert.equal(roll2D.diceValues.length, 2);
+    assert.ok(roll2D.diceValue >= 2 && roll2D.diceValue <= 12);
+    assert.equal(roll2D.rolls.length, 2);
+
+    const patchRoll = await req(
+      `/api/v1/games/kamasutra/rolls/${roll2D.roll.id}`,
+      'PATCH',
+      { liked: true, completed: true },
+      u1.token
+    );
+    assert.equal(patchRoll.roll.liked, true);
+    assert.equal(patchRoll.roll.completed, true);
+    assert.ok(patchRoll.collectionStats.completedPosesCount >= 1);
+    assert.ok(patchRoll.collectionStats.favoritePosesCount >= 1);
+
+    const crossGamePatch = await fetch(`${baseUrl}/api/games/kamasutra/rolls/${roll2D.roll.id}`, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${demoLogin1.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ liked: false })
+    });
+    assert.equal(crossGamePatch.status, 404);
+
+    const delRoll1 = await req(`/api/games/kamasutra/rolls/${roll1D.roll.id}`, 'DELETE', null, u1.token);
+    assert.equal(delRoll1.ok, true);
+    assert.equal(delRoll1.rolls.length, 1);
+
     console.log('✓ Todos los tests de Fase 1, Fase 2, Herramientas, Vercel Serverless, Backups y SpiderWebAPI pasaron correctamente.');
   } finally {
     server.close();
