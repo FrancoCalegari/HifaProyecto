@@ -21,6 +21,7 @@ import gamesFeature from '../features/games.js';
 import plansFeature from '../features/plans.js';
 import cycleFeature from '../features/cycle.js';
 import settingsFeature from '../features/settings.js';
+import feedbackFeature from '../features/feedback.js';
 
 const featuresList = [
   coupleFeature,
@@ -39,7 +40,8 @@ const featuresList = [
   gamesFeature,
   plansFeature,
   cycleFeature,
-  settingsFeature
+  settingsFeature,
+  feedbackFeature
 ];
 
 const featureMap = new Map();
@@ -92,7 +94,7 @@ export async function renderActiveTab() {
   const container = document.getElementById('tab-content');
   if (!container) return;
 
-  if (!state.user.couple_id && state.activeTab !== 'couple' && state.activeTab !== 'settings') {
+  if (!state.user.couple_id && state.activeTab !== 'couple' && state.activeTab !== 'settings' && state.activeTab !== 'feedback') {
     currentFeature = null;
     container.innerHTML = `<section class="card">
       <h2><i class="fa-solid fa-link"></i> Vincula tu cuenta con tu pareja primero</h2>
@@ -102,7 +104,7 @@ export async function renderActiveTab() {
     return;
   }
 
-  if (state.user.couple_id && !profilesReady() && state.activeTab !== 'couple' && state.activeTab !== 'settings') {
+  if (state.user.couple_id && !profilesReady() && state.activeTab !== 'couple' && state.activeTab !== 'settings' && state.activeTab !== 'feedback') {
     currentFeature = null;
     container.innerHTML = `<section class="card">
       <h2><i class="fa-solid fa-file-pen"></i> Falta completar el formulario de pareja</h2>

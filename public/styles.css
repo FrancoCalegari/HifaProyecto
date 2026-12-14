@@ -2917,10 +2917,29 @@ h2 {
   border-color: color-mix(in oklab, var(--brand) 55%, var(--border));
 }
 
-.games-dice-tray.tray-rarity-common { --tray-glow: rgba(148, 163, 184, 0.5); }
-.games-dice-tray.tray-rarity-rare { --tray-glow: rgba(56, 189, 248, 0.65); }
-.games-dice-tray.tray-rarity-epic { --tray-glow: rgba(168, 85, 247, 0.72); }
-.games-dice-tray.tray-rarity-legendary { --tray-glow: rgba(245, 158, 11, 0.85); }
+.games-dice-tray.tray-rarity-common {
+  --tray-glow: #94a3b8;
+  border-color: rgba(148, 163, 184, 0.55);
+  background: radial-gradient(circle at 50% 45%, rgba(148, 163, 184, 0.16), var(--surface-alt) 78%);
+}
+.games-dice-tray.tray-rarity-rare {
+  --tray-glow: #38bdf8;
+  border-color: rgba(56, 189, 248, 0.72);
+  background: radial-gradient(circle at 50% 45%, rgba(56, 189, 248, 0.22), var(--surface-alt) 78%);
+  box-shadow: inset 0 0 28px -12px rgba(56, 189, 248, 0.45);
+}
+.games-dice-tray.tray-rarity-epic {
+  --tray-glow: #c084fc;
+  border-color: rgba(168, 85, 247, 0.85);
+  background: radial-gradient(circle at 50% 45%, rgba(168, 85, 247, 0.28), rgba(217, 70, 239, 0.08) 48%, var(--surface-alt) 80%);
+  box-shadow: inset 0 0 36px -10px rgba(168, 85, 247, 0.55);
+}
+.games-dice-tray.tray-rarity-legendary {
+  --tray-glow: #fbbf24;
+  border-color: rgba(245, 158, 11, 0.95);
+  background: radial-gradient(circle at 50% 45%, rgba(245, 158, 11, 0.34), rgba(251, 191, 36, 0.12) 48%, var(--surface-alt) 82%);
+  box-shadow: inset 0 0 42px -10px rgba(245, 158, 11, 0.65);
+}
 
 .dice-3d-wrap {
   position: relative;
@@ -3022,11 +3041,12 @@ h2 {
   position: absolute;
   left: 50%;
   top: 50%;
-  width: calc(var(--die-size) * 1.1);
-  height: calc(var(--die-size) * 1.1);
+  width: calc(var(--die-size) * 1.15);
+  height: calc(var(--die-size) * 1.15);
   transform: translate(-50%, -50%) scale(0.5);
   border-radius: 999px;
-  border: 2.5px solid var(--tray-glow);
+  border: 3px solid var(--tray-glow);
+  box-shadow: 0 0 18px var(--tray-glow);
   opacity: 0;
   pointer-events: none;
 }
@@ -3041,43 +3061,65 @@ h2 {
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 7px;
-  height: 7px;
+  width: 9px;
+  height: 9px;
   border-radius: 999px;
   background: var(--tray-glow);
-  box-shadow: 0 0 8px var(--tray-glow);
+  box-shadow: 0 0 12px var(--tray-glow);
   opacity: 0;
-  transform: translate(-50%, -50%) rotate(var(--angle)) translateY(0) scale(0.3);
+  transform: translate(-50%, -50%) rotate(var(--angle)) translateY(0) scale(0.35);
 }
 
 @media (prefers-reduced-motion: no-preference) {
   .games-dice-tray.is-rolling .dice-3d {
-    animation: hifaDice3dTumble 0.72s linear infinite;
+    animation: hifaDice3dTumble 0.62s linear infinite;
   }
   .games-dice-tray.is-rolling .dice-3d-wrap[data-die-idx="1"] .dice-3d {
     animation-name: hifaDice3dTumbleAlt;
-    animation-duration: 0.66s;
+    animation-duration: 0.56s;
   }
   .games-dice-tray.is-rolling .dice-3d-shadow {
-    animation: hifaDiceShadowBounce 0.36s ease-in-out infinite alternate;
+    animation: hifaDiceShadowBounce 0.32s ease-in-out infinite alternate;
   }
   .games-dice-tray.just-landed .dice-3d {
-    animation: hifaDice3dSettle 0.78s cubic-bezier(0.22, 1.24, 0.36, 1) both;
+    animation: hifaDice3dSettle 0.88s cubic-bezier(0.18, 1.32, 0.34, 1) both;
   }
   .games-dice-tray.just-landed .dice-3d-wrap[data-die-idx="1"] .dice-3d {
-    animation-delay: 0.06s;
+    animation-delay: 0.08s;
   }
   .games-dice-tray.just-landed .dice-impact-ring {
-    animation: hifaDiceImpactRing 0.75s ease-out 0.35s both;
+    animation: hifaDiceImpactRing 0.85s ease-out 0.3s both;
   }
   .games-dice-tray.just-landed .dice-spark {
-    animation: hifaDiceSparkBurst 0.72s ease-out 0.36s both;
+    animation: hifaDiceSparkBurst 0.85s cubic-bezier(0.16, 1, 0.3, 1) 0.32s both;
   }
-  .pose-reveal-card.is-flipping {
-    animation: hifaCardFlipReveal 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
+  .pose-reveal-card.is-flipping.rarity-common {
+    animation: hifaCardFlipCommon 0.58s cubic-bezier(0.22, 1, 0.36, 1) both;
   }
-  .pose-reveal-card.rarity-legendary {
-    animation: hifaCardFlipReveal 0.55s cubic-bezier(0.22, 1, 0.36, 1) both, hifaLegendaryGlow 2.8s ease-in-out infinite;
+  .pose-reveal-card.is-flipping.rarity-rare {
+    animation: hifaCardFlipRare 0.68s cubic-bezier(0.22, 1.18, 0.36, 1) both;
+  }
+  .pose-reveal-card.rarity-rare:not(.is-flipping) {
+    animation: hifaRareGlow 3.2s ease-in-out infinite;
+  }
+  .pose-reveal-card.is-flipping.rarity-epic {
+    animation: hifaCardFlipEpic 0.78s cubic-bezier(0.2, 1.24, 0.32, 1) both, hifaEpicGlow 2.4s ease-in-out 0.78s infinite;
+  }
+  .pose-reveal-card.rarity-epic:not(.is-flipping) {
+    animation: hifaEpicGlow 2.4s ease-in-out infinite;
+  }
+  .pose-reveal-card.is-flipping.rarity-legendary {
+    animation: hifaCardFlipLegendary 0.92s cubic-bezier(0.18, 1.28, 0.32, 1) both, hifaLegendaryGlow 2.1s ease-in-out 0.92s infinite;
+  }
+  .pose-reveal-card.rarity-legendary:not(.is-flipping) {
+    animation: hifaLegendaryGlow 2.1s ease-in-out infinite;
+  }
+  .pose-reveal-card.is-flipping .pose-holo-sheen {
+    animation: hifaCardHoloSweep 0.95s ease-out 0.25s both;
+  }
+  .pose-reveal-card.rarity-epic .pose-holo-sheen,
+  .pose-reveal-card.rarity-legendary .pose-holo-sheen {
+    animation: hifaCardHoloSweep 2.6s ease-in-out infinite;
   }
 }
 
@@ -3117,29 +3159,65 @@ h2 {
 }
 
 @keyframes hifaDiceImpactRing {
-  0% { opacity: 0.9; transform: translate(-50%, -50%) scale(0.65); }
-  100% { opacity: 0; transform: translate(-50%, -50%) scale(2.05); }
+  0% { opacity: 0.95; transform: translate(-50%, -50%) scale(0.6); }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(2.45); }
 }
 
 @keyframes hifaDiceSparkBurst {
   0% {
     opacity: 1;
-    transform: translate(-50%, -50%) rotate(var(--angle)) translateY(-10px) scale(0.8);
+    transform: translate(-50%, -50%) rotate(var(--angle)) translateY(-10px) scale(0.95);
   }
   100% {
     opacity: 0;
-    transform: translate(-50%, -50%) rotate(var(--angle)) translateY(-64px) scale(0.2);
+    transform: translate(-50%, -50%) rotate(var(--angle)) translateY(-82px) scale(0.2);
   }
 }
 
-@keyframes hifaCardFlipReveal {
-  0% { opacity: 0; transform: perspective(900px) rotateY(75deg) scale(0.94); }
+@keyframes hifaCardFlipCommon {
+  0% { opacity: 0; transform: perspective(900px) rotateY(70deg) scale(0.94); }
   100% { opacity: 1; transform: perspective(900px) rotateY(0deg) scale(1); }
 }
 
+@keyframes hifaCardFlipRare {
+  0% { opacity: 0; transform: perspective(900px) rotateY(-120deg) scale(0.88); }
+  72% { opacity: 1; transform: perspective(900px) rotateY(8deg) scale(1.02); }
+  100% { opacity: 1; transform: perspective(900px) rotateY(0deg) scale(1); }
+}
+
+@keyframes hifaCardFlipEpic {
+  0% { opacity: 0; transform: perspective(950px) rotateY(180deg) scale(0.82) translateY(14px); }
+  70% { opacity: 1; transform: perspective(950px) rotateY(-10deg) scale(1.04) translateY(-3px); }
+  100% { opacity: 1; transform: perspective(950px) rotateY(0deg) scale(1) translateY(0); }
+}
+
+@keyframes hifaCardFlipLegendary {
+  0% { opacity: 0; transform: perspective(1000px) rotateY(220deg) scale(0.76) translateY(20px); }
+  62% { opacity: 1; transform: perspective(1000px) rotateY(-14deg) scale(1.06) translateY(-6px); }
+  82% { transform: perspective(1000px) rotateY(5deg) scale(0.99) translateY(0); }
+  100% { opacity: 1; transform: perspective(1000px) rotateY(0deg) scale(1) translateY(0); }
+}
+
+@keyframes hifaCardHoloSweep {
+  0% { opacity: 0; transform: translateX(-130%) skewX(-22deg); }
+  25% { opacity: 0.75; }
+  65% { opacity: 0.45; transform: translateX(180%) skewX(-22deg); }
+  100% { opacity: 0; transform: translateX(180%) skewX(-22deg); }
+}
+
+@keyframes hifaRareGlow {
+  0%, 100% { box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.38), 0 12px 26px -12px rgba(14, 165, 233, 0.35); }
+  50% { box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.65), 0 16px 34px -10px rgba(56, 189, 248, 0.5); }
+}
+
+@keyframes hifaEpicGlow {
+  0%, 100% { box-shadow: 0 0 0 1px rgba(168, 85, 247, 0.45), 0 14px 32px -12px rgba(168, 85, 247, 0.45); }
+  50% { box-shadow: 0 0 0 2.5px rgba(217, 70, 239, 0.8), 0 18px 42px -10px rgba(168, 85, 247, 0.65); }
+}
+
 @keyframes hifaLegendaryGlow {
-  0%, 100% { box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.45), 0 14px 32px -12px rgba(245, 158, 11, 0.35); }
-  50% { box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.8), 0 18px 40px -10px rgba(245, 158, 11, 0.55); }
+  0%, 100% { box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.55), 0 16px 36px -10px rgba(245, 158, 11, 0.48); }
+  50% { box-shadow: 0 0 0 3px rgba(251, 191, 36, 0.95), 0 22px 48px -8px rgba(245, 158, 11, 0.75); }
 }
 
 .games-roll-cta-wrap {
@@ -3196,40 +3274,118 @@ h2 {
 .rarity-badge {
   display: inline-flex;
   align-items: center;
-  padding: 0.18rem 0.55rem;
+  gap: 0.32rem;
+  padding: 0.22rem 0.65rem;
   border-radius: 999px;
   font-size: 0.76rem;
-  font-weight: 700;
+  font-weight: 800;
   text-transform: uppercase;
-  letter-spacing: 0.03em;
+  letter-spacing: 0.04em;
 }
 
-.rarity-badge-common { background: rgba(148, 163, 184, 0.2); color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.45); }
-.rarity-badge-rare { background: rgba(56, 189, 248, 0.18); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.45); }
-.rarity-badge-epic { background: rgba(168, 85, 247, 0.2); color: #c084fc; border: 1px solid rgba(168, 85, 247, 0.5); }
-.rarity-badge-legendary { background: rgba(245, 158, 11, 0.22); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.65); }
+.rarity-badge-common {
+  background: linear-gradient(135deg, rgba(148, 163, 184, 0.3), rgba(100, 116, 139, 0.2));
+  color: #e2e8f0;
+  border: 1px solid rgba(148, 163, 184, 0.65);
+}
+.rarity-badge-rare {
+  background: linear-gradient(135deg, rgba(14, 165, 233, 0.34), rgba(56, 189, 248, 0.22));
+  color: #7dd3fc;
+  border: 1px solid rgba(56, 189, 248, 0.75);
+  box-shadow: 0 0 12px -4px rgba(56, 189, 248, 0.55);
+}
+.rarity-badge-epic {
+  background: linear-gradient(135deg, rgba(168, 85, 247, 0.4), rgba(217, 70, 239, 0.28));
+  color: #f0abfc;
+  border: 1px solid rgba(192, 132, 252, 0.85);
+  box-shadow: 0 0 14px -3px rgba(168, 85, 247, 0.65);
+}
+.rarity-badge-legendary {
+  background: linear-gradient(135deg, #f59e0b, #fbbf24);
+  color: #1f1402;
+  border: 1px solid #fde68a;
+  box-shadow: 0 0 18px -2px rgba(245, 158, 11, 0.85);
+}
 
-:root[data-theme="light"] .rarity-badge-common { color: #475569; }
-:root[data-theme="light"] .rarity-badge-rare { color: #0284c7; }
-:root[data-theme="light"] .rarity-badge-epic { color: #7e22ce; }
-:root[data-theme="light"] .rarity-badge-legendary { color: #b45309; }
+:root[data-theme="light"] .rarity-badge-common { color: #334155; }
+:root[data-theme="light"] .rarity-badge-rare { color: #0369a1; background: rgba(14, 165, 233, 0.16); }
+:root[data-theme="light"] .rarity-badge-epic { color: #7e22ce; background: rgba(168, 85, 247, 0.16); }
+:root[data-theme="light"] .rarity-badge-legendary { color: #451a03; }
 
 .pose-reveal-card {
+  position: relative;
+  overflow: hidden;
   margin: 0;
   display: flex;
   flex-direction: column;
   gap: 0.85rem;
-  border-width: 2px;
+  border-width: 2.5px;
 }
 
-.pose-reveal-card.rarity-common,
-.pose-mini-card.rarity-common { border-color: rgba(148, 163, 184, 0.45); }
-.pose-reveal-card.rarity-rare,
-.pose-mini-card.rarity-rare { border-color: rgba(56, 189, 248, 0.55); }
-.pose-reveal-card.rarity-epic,
-.pose-mini-card.rarity-epic { border-color: rgba(168, 85, 247, 0.65); }
-.pose-reveal-card.rarity-legendary,
-.pose-mini-card.rarity-legendary { border-color: rgba(245, 158, 11, 0.8); }
+.pose-holo-sheen {
+  position: absolute;
+  inset: 0;
+  width: 55%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.22), transparent);
+  pointer-events: none;
+  opacity: 0;
+  z-index: 2;
+}
+
+.pose-reveal-card.rarity-common {
+  border-color: rgba(148, 163, 184, 0.65);
+  background: linear-gradient(155deg, rgba(148, 163, 184, 0.14), var(--surface) 58%);
+}
+.pose-mini-card.rarity-common {
+  border-color: rgba(148, 163, 184, 0.55);
+  background: linear-gradient(160deg, rgba(148, 163, 184, 0.11), var(--surface-alt) 62%);
+}
+
+.pose-reveal-card.rarity-rare {
+  border-color: #38bdf8;
+  background: linear-gradient(150deg, rgba(14, 165, 233, 0.22), rgba(56, 189, 248, 0.06) 44%, var(--surface) 78%);
+}
+.pose-mini-card.rarity-rare {
+  border-color: rgba(56, 189, 248, 0.72);
+  background: linear-gradient(160deg, rgba(14, 165, 233, 0.16), var(--surface-alt) 65%);
+}
+
+.pose-reveal-card.rarity-epic {
+  border-color: #a855f7;
+  background: linear-gradient(148deg, rgba(168, 85, 247, 0.28), rgba(217, 70, 239, 0.1) 44%, var(--surface) 80%);
+}
+.pose-mini-card.rarity-epic {
+  border-color: rgba(168, 85, 247, 0.8);
+  background: linear-gradient(160deg, rgba(168, 85, 247, 0.2), var(--surface-alt) 65%);
+}
+
+.pose-reveal-card.rarity-legendary {
+  border-width: 3px;
+  border-color: #f59e0b;
+  background: linear-gradient(145deg, rgba(245, 158, 11, 0.34), rgba(251, 191, 36, 0.12) 44%, var(--surface) 82%);
+}
+.pose-mini-card.rarity-legendary {
+  border-width: 2px;
+  border-color: rgba(245, 158, 11, 0.9);
+  background: linear-gradient(160deg, rgba(245, 158, 11, 0.24), var(--surface-alt) 65%);
+}
+
+.pose-svg-stage.rarity-stage-common {
+  border-color: rgba(148, 163, 184, 0.45);
+  background: radial-gradient(circle at center, rgba(148, 163, 184, 0.16), var(--surface-alt) 78%);
+}
+.pose-svg-stage.rarity-stage-rare {
+  border-color: rgba(56, 189, 248, 0.55);
+  background: radial-gradient(circle at center, rgba(56, 189, 248, 0.24), var(--surface-alt) 78%);
+}
+.pose-svg-stage.rarity-stage-epic {
+  border-color: rgba(168, 85, 247, 0.65);
+  background: radial-gradient(circle at center, rgba(168, 85, 247, 0.3), var(--surface-alt) 78%);
+}
+.pose-svg-stage.rarity-stage-legendary {
+  border-color: rgba(245, 158, 11, 0.8);
+  background: radial-gradient(circle at center, rgba(245, 158, 11, 0.36), var(--surface-alt) 78%);
+}
 
 .pose-placeholder-card {
   margin: 0;

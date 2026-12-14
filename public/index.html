@@ -426,6 +426,7 @@
         <li><button type="button" class="nav-btn" data-tab="plans"><span class="nav-ico" aria-hidden="true"><i class="fa-solid fa-wand-magic-sparkles"></i></span><span class="nav-label">Planes y Citas</span></button></li>
         <li><button type="button" class="nav-btn" data-tab="cycle"><span class="nav-ico" aria-hidden="true"><i class="fa-solid fa-spa"></i></span><span class="nav-label">Ciclo Menstrual</span></button></li>
         <li><button type="button" class="nav-btn" data-tab="settings"><span class="nav-ico" aria-hidden="true"><i class="fa-solid fa-gear"></i></span><span class="nav-label">Configuración</span></button></li>
+        <li><button type="button" class="nav-btn" data-tab="feedback"><span class="nav-ico" aria-hidden="true"><i class="fa-solid fa-bug" style="color:#f59e0b;"></i></span><span class="nav-label">Bug Report</span></button></li>
       </ul>
     </nav>
 
@@ -525,11 +526,24 @@
     </div>
   </dialog>
 
+  <!-- Diálogo Nativo: Bug Report y Feedback -->
+  <dialog id="dialog-bug-report" class="pose-detail-dialog" closedby="any" aria-labelledby="dialog-bug-report-title">
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; margin-bottom:0.75rem;">
+      <h2 id="dialog-bug-report-title" style="margin:0; font-size:1.15rem;"><i class="fa-solid fa-bug" style="color:#f59e0b;" aria-hidden="true"></i> Reportar Error o Sugerencia</h2>
+      <button type="button" id="btn-close-bug-report-dialog" class="btn btn-sm" aria-label="Cerrar diálogo de reporte" autofocus><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+    </div>
+    <div id="dialog-bug-report-body"></div>
+  </dialog>
+
   <footer class="app-footer">
     Hifa Parejas · Tu espacio privado compartido en web y móvil ·
     <a href="https://t.me/HifaCouple" target="_blank" rel="noopener noreferrer">
       <i class="fa-brands fa-telegram" aria-hidden="true"></i> Comunidad Telegram y APK Android
     </a>
+    ·
+    <button type="button" id="btn-footer-bug-report" class="btn btn-sm" style="margin-left:0.25rem; vertical-align:middle;">
+      <i class="fa-solid fa-bug" style="color:#f59e0b;" aria-hidden="true"></i> Bug Report
+    </button>
   </footer>
 
   <script type="module" src="/js/main.js"></script>

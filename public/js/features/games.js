@@ -152,15 +152,17 @@ function renderDiceFaceHtml(value = 6, idx = 0) {
       <div class="dice-impact-ring" aria-hidden="true"></div>
       <div class="dice-sparkles" aria-hidden="true">
         <span class="dice-spark" style="--angle:0deg;"></span>
-        <span class="dice-spark" style="--angle:36deg;"></span>
-        <span class="dice-spark" style="--angle:72deg;"></span>
-        <span class="dice-spark" style="--angle:108deg;"></span>
-        <span class="dice-spark" style="--angle:144deg;"></span>
+        <span class="dice-spark" style="--angle:30deg;"></span>
+        <span class="dice-spark" style="--angle:60deg;"></span>
+        <span class="dice-spark" style="--angle:90deg;"></span>
+        <span class="dice-spark" style="--angle:120deg;"></span>
+        <span class="dice-spark" style="--angle:150deg;"></span>
         <span class="dice-spark" style="--angle:180deg;"></span>
-        <span class="dice-spark" style="--angle:216deg;"></span>
-        <span class="dice-spark" style="--angle:252deg;"></span>
-        <span class="dice-spark" style="--angle:288deg;"></span>
-        <span class="dice-spark" style="--angle:324deg;"></span>
+        <span class="dice-spark" style="--angle:210deg;"></span>
+        <span class="dice-spark" style="--angle:240deg;"></span>
+        <span class="dice-spark" style="--angle:270deg;"></span>
+        <span class="dice-spark" style="--angle:300deg;"></span>
+        <span class="dice-spark" style="--angle:330deg;"></span>
       </div>
       <div class="dice-3d-shadow" aria-hidden="true"></div>
       <div class="dice-scene">
@@ -181,8 +183,15 @@ function renderDiceFaceHtml(value = 6, idx = 0) {
 
 function renderRarityBadge(rarity, label) {
   const labels = { common: 'Común', rare: 'Raro', epic: 'Épico', legendary: 'Legendario' };
+  const icons = {
+    common: 'fa-circle',
+    rare: 'fa-gem',
+    epic: 'fa-bolt',
+    legendary: 'fa-crown'
+  };
   const text = label || labels[rarity] || 'Común';
-  return `<span class="rarity-badge rarity-badge-${escapeHtml(rarity)}">${escapeHtml(text)}</span>`;
+  const icon = icons[rarity] || 'fa-circle';
+  return `<span class="rarity-badge rarity-badge-${escapeHtml(rarity)}"><i class="fa-solid ${icon}" aria-hidden="true"></i> ${escapeHtml(text)}</span>`;
 }
 
 function renderProbabilityBars(probs) {
@@ -273,6 +282,7 @@ function renderRevealedPoseCard(reveal) {
 
   return `
     <article class="card pose-reveal-card rarity-${escapeHtml(p.rarity)} ${shouldAnimateReveal ? 'is-flipping' : ''}">
+      <div class="pose-holo-sheen" aria-hidden="true"></div>
       <div class="pose-card-top">
         <div style="display:flex; align-items:center; gap:0.45rem; flex-wrap:wrap;">
           ${renderRarityBadge(p.rarity, p.rarityLabel)}
@@ -399,7 +409,7 @@ function renderDicePanel(data) {
           </button>
         </div>
 
-        <div id="games-dice-tray" class="games-dice-tray ${isRollingDice ? 'is-rolling' : ''} ${justLandedRarity ? `just-landed tray-rarity-${escapeHtml(justLandedRarity)}` : ''}" data-action="games-roll-dice" title="Haz clic en el tablero para tirar" style="cursor:pointer;">
+        <div id="games-dice-tray" class="games-dice-tray ${isRollingDice ? 'is-rolling' : ''} ${currentReveal?.pose?.rarity ? `tray-rarity-${escapeHtml(currentReveal.pose.rarity)}` : ''} ${justLandedRarity ? 'just-landed' : ''}" data-action="games-roll-dice" title="Haz clic en el tablero para tirar" style="cursor:pointer;">
           ${diceValuesToShow.map((val, idx) => renderDiceFaceHtml(val, idx)).join('')}
         </div>
 
