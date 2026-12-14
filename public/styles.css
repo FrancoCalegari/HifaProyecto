@@ -2895,55 +2895,183 @@ h2 {
 }
 
 .games-dice-tray {
+  --die-size: 74px;
+  --die-half: 37px;
+  --tray-glow: rgba(214, 31, 90, 0.25);
   display: flex;
   justify-content: center;
   align-items: center;
-  gap: 1.25rem;
-  min-height: 118px;
-  padding: 1rem;
-  border-radius: 0.9rem;
-  background: radial-gradient(circle at center, color-mix(in oklab, var(--brand) 14%, var(--surface-alt)), var(--surface-alt));
+  gap: 2.1rem;
+  min-height: 158px;
+  padding: 1.35rem 1rem 1.55rem;
+  border-radius: 1rem;
+  background: radial-gradient(circle at 50% 45%, color-mix(in oklab, var(--brand) 16%, var(--surface-alt)), var(--surface-alt) 78%);
   border: 1px dashed var(--border);
+  box-shadow: inset 0 10px 28px -18px rgb(0 0 0 / 0.55);
+  position: relative;
+  overflow: visible;
+  transition: border-color 0.25s ease, box-shadow 0.25s ease;
 }
 
-.dice-cube {
-  width: 78px;
-  height: 78px;
-  padding: 12px;
-  border-radius: 16px;
-  background: linear-gradient(145deg, #ffffff, #e2e8f0);
-  border: 2px solid #cbd5e1;
-  box-shadow: 0 12px 24px -10px rgb(0 0 0 / 0.45), inset 0 -4px 0 #cbd5e1;
+.games-dice-tray:hover {
+  border-color: color-mix(in oklab, var(--brand) 55%, var(--border));
+}
+
+.games-dice-tray.tray-rarity-common { --tray-glow: rgba(148, 163, 184, 0.5); }
+.games-dice-tray.tray-rarity-rare { --tray-glow: rgba(56, 189, 248, 0.65); }
+.games-dice-tray.tray-rarity-epic { --tray-glow: rgba(168, 85, 247, 0.72); }
+.games-dice-tray.tray-rarity-legendary { --tray-glow: rgba(245, 158, 11, 0.85); }
+
+.dice-3d-wrap {
+  position: relative;
+  width: var(--die-size);
+  height: var(--die-size);
+  display: grid;
+  place-items: center;
+}
+
+.dice-scene {
+  width: var(--die-size);
+  height: var(--die-size);
+  perspective: 820px;
+  perspective-origin: 50% 40%;
+}
+
+.dice-stage-tilt {
+  width: 100%;
+  height: 100%;
+  transform-style: preserve-3d;
+  transform: rotateX(-16deg) rotateY(20deg);
+}
+
+.dice-3d {
+  --rx: 0deg;
+  --ry: 0deg;
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transform-style: preserve-3d;
+  transform: rotateX(var(--rx)) rotateY(var(--ry));
+  will-change: transform;
+}
+
+.dice-3d[data-face="1"] { --rx: 0deg; --ry: 0deg; }
+.dice-3d[data-face="2"] { --rx: 0deg; --ry: 180deg; }
+.dice-3d[data-face="3"] { --rx: 0deg; --ry: -90deg; }
+.dice-3d[data-face="4"] { --rx: 0deg; --ry: 90deg; }
+.dice-3d[data-face="5"] { --rx: -90deg; --ry: 0deg; }
+.dice-3d[data-face="6"] { --rx: 90deg; --ry: 0deg; }
+
+.dice-face {
+  position: absolute;
+  inset: 0;
+  padding: 11px;
+  border-radius: 13px;
+  background: linear-gradient(145deg, #ffffff 0%, #f1f5f9 55%, #dbe4f0 100%);
+  border: 1.5px solid #cbd5e1;
+  box-shadow:
+    inset 0 2px 4px rgba(255, 255, 255, 0.9),
+    inset 0 -4px 8px rgba(100, 116, 139, 0.28);
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   grid-template-rows: repeat(3, 1fr);
   place-items: center;
-  translate: 0;
-  rotate: 0deg;
-  scale: 1;
+  backface-visibility: hidden;
 }
 
-.dice-cube .pip {
-  width: 12px;
-  height: 12px;
+.dice-face.face-1 { transform: rotateY(0deg) translateZ(var(--die-half)); }
+.dice-face.face-2 { transform: rotateY(180deg) translateZ(var(--die-half)); filter: brightness(0.95); }
+.dice-face.face-3 { transform: rotateY(90deg) translateZ(var(--die-half)); filter: brightness(0.92); }
+.dice-face.face-4 { transform: rotateY(-90deg) translateZ(var(--die-half)); filter: brightness(0.96); }
+.dice-face.face-5 { transform: rotateX(90deg) translateZ(var(--die-half)); filter: brightness(1.02); }
+.dice-face.face-6 { transform: rotateX(-90deg) translateZ(var(--die-half)); filter: brightness(0.88); }
+
+.dice-face .pip {
+  width: 11px;
+  height: 11px;
   border-radius: 999px;
-  background: #1e293b;
   opacity: 0;
 }
 
-.dice-cube[data-face="1"] .p5 { opacity: 1; background: #ef4444; width: 15px; height: 15px; }
-.dice-cube[data-face="2"] .p1, .dice-cube[data-face="2"] .p9 { opacity: 1; }
-.dice-cube[data-face="3"] .p1, .dice-cube[data-face="3"] .p5, .dice-cube[data-face="3"] .p9 { opacity: 1; }
-.dice-cube[data-face="4"] .p1, .dice-cube[data-face="4"] .p3, .dice-cube[data-face="4"] .p7, .dice-cube[data-face="4"] .p9 { opacity: 1; }
-.dice-cube[data-face="5"] .p1, .dice-cube[data-face="5"] .p3, .dice-cube[data-face="5"] .p5, .dice-cube[data-face="5"] .p7, .dice-cube[data-face="5"] .p9 { opacity: 1; }
-.dice-cube[data-face="6"] .p1, .dice-cube[data-face="6"] .p3, .dice-cube[data-face="6"] .p4, .dice-cube[data-face="6"] .p6, .dice-cube[data-face="6"] .p7, .dice-cube[data-face="6"] .p9 { opacity: 1; }
+.dice-face .pip.is-on {
+  opacity: 1;
+  background: radial-gradient(circle at 35% 35%, #334155, #0f172a);
+  box-shadow: inset 0 2px 3px rgba(0, 0, 0, 0.55), 0 1px 0 rgba(255, 255, 255, 0.7);
+}
+
+.dice-face .pip.is-on.is-ace {
+  width: 16px;
+  height: 16px;
+  background: radial-gradient(circle at 35% 35%, #fb7185, #be123c);
+}
+
+.dice-3d-shadow {
+  position: absolute;
+  bottom: -14px;
+  left: 50%;
+  width: calc(var(--die-size) * 0.98);
+  height: 18px;
+  transform: translateX(-50%);
+  border-radius: 50%;
+  background: radial-gradient(ellipse at center, rgba(0, 0, 0, 0.55) 0%, transparent 72%);
+  pointer-events: none;
+  opacity: 0.75;
+}
+
+.dice-impact-ring {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: calc(var(--die-size) * 1.1);
+  height: calc(var(--die-size) * 1.1);
+  transform: translate(-50%, -50%) scale(0.5);
+  border-radius: 999px;
+  border: 2.5px solid var(--tray-glow);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.dice-sparkles {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.dice-spark {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--tray-glow);
+  box-shadow: 0 0 8px var(--tray-glow);
+  opacity: 0;
+  transform: translate(-50%, -50%) rotate(var(--angle)) translateY(0) scale(0.3);
+}
 
 @media (prefers-reduced-motion: no-preference) {
-  .games-dice-tray.is-rolling .dice-cube {
-    animation: hifaDiceTumble 0.45s ease-in-out infinite alternate;
+  .games-dice-tray.is-rolling .dice-3d {
+    animation: hifaDice3dTumble 0.72s linear infinite;
   }
-  .games-dice-tray.is-rolling .dice-cube[data-die-idx="1"] {
-    animation-delay: 0.08s;
+  .games-dice-tray.is-rolling .dice-3d-wrap[data-die-idx="1"] .dice-3d {
+    animation-name: hifaDice3dTumbleAlt;
+    animation-duration: 0.66s;
+  }
+  .games-dice-tray.is-rolling .dice-3d-shadow {
+    animation: hifaDiceShadowBounce 0.36s ease-in-out infinite alternate;
+  }
+  .games-dice-tray.just-landed .dice-3d {
+    animation: hifaDice3dSettle 0.78s cubic-bezier(0.22, 1.24, 0.36, 1) both;
+  }
+  .games-dice-tray.just-landed .dice-3d-wrap[data-die-idx="1"] .dice-3d {
+    animation-delay: 0.06s;
+  }
+  .games-dice-tray.just-landed .dice-impact-ring {
+    animation: hifaDiceImpactRing 0.75s ease-out 0.35s both;
+  }
+  .games-dice-tray.just-landed .dice-spark {
+    animation: hifaDiceSparkBurst 0.72s ease-out 0.36s both;
   }
   .pose-reveal-card.is-flipping {
     animation: hifaCardFlipReveal 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
@@ -2953,10 +3081,55 @@ h2 {
   }
 }
 
-@keyframes hifaDiceTumble {
-  0% { transform: rotate(-16deg) scale(0.95); }
-  50% { transform: translateY(-10px) rotate(14deg) scale(1.06); }
-  100% { transform: rotate(28deg) scale(0.98); }
+@keyframes hifaDice3dTumble {
+  0% { transform: translateY(0) rotateX(0deg) rotateY(0deg) rotateZ(0deg) scale(1); }
+  25% { transform: translateY(-20px) rotateX(180deg) rotateY(140deg) rotateZ(70deg) scale(1.08); }
+  50% { transform: translateY(-28px) rotateX(360deg) rotateY(290deg) rotateZ(150deg) scale(1.1); }
+  75% { transform: translateY(-16px) rotateX(540deg) rotateY(430deg) rotateZ(250deg) scale(1.06); }
+  100% { transform: translateY(0) rotateX(720deg) rotateY(720deg) rotateZ(360deg) scale(1); }
+}
+
+@keyframes hifaDice3dTumbleAlt {
+  0% { transform: translateY(0) rotateX(0deg) rotateY(0deg) rotateZ(0deg) scale(1); }
+  30% { transform: translateY(-24px) rotateX(-190deg) rotateY(210deg) rotateZ(-90deg) scale(1.08); }
+  65% { transform: translateY(-22px) rotateX(-440deg) rotateY(480deg) rotateZ(-210deg) scale(1.09); }
+  100% { transform: translateY(0) rotateX(-720deg) rotateY(720deg) rotateZ(-360deg) scale(1); }
+}
+
+@keyframes hifaDiceShadowBounce {
+  0% { transform: translateX(-50%) scale(1); opacity: 0.72; }
+  100% { transform: translateX(-50%) scale(0.62); opacity: 0.28; }
+}
+
+@keyframes hifaDice3dSettle {
+  0% {
+    transform: translateY(-26px) scale(1.14) rotateX(calc(var(--rx) + 360deg)) rotateY(calc(var(--ry) + 540deg)) rotateZ(120deg);
+  }
+  70% {
+    transform: translateY(4px) scale(0.95) rotateX(calc(var(--rx) - 8deg)) rotateY(calc(var(--ry) + 8deg)) rotateZ(0deg);
+  }
+  86% {
+    transform: translateY(-4px) scale(1.03) rotateX(calc(var(--rx) + 3deg)) rotateY(calc(var(--ry) - 3deg)) rotateZ(0deg);
+  }
+  100% {
+    transform: translateY(0) scale(1) rotateX(var(--rx)) rotateY(var(--ry)) rotateZ(0deg);
+  }
+}
+
+@keyframes hifaDiceImpactRing {
+  0% { opacity: 0.9; transform: translate(-50%, -50%) scale(0.65); }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(2.05); }
+}
+
+@keyframes hifaDiceSparkBurst {
+  0% {
+    opacity: 1;
+    transform: translate(-50%, -50%) rotate(var(--angle)) translateY(-10px) scale(0.8);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) rotate(var(--angle)) translateY(-64px) scale(0.2);
+  }
 }
 
 @keyframes hifaCardFlipReveal {

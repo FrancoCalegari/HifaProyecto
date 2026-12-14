@@ -5,11 +5,13 @@ import { renderPoseSvg } from './games-poses.js';
 let cachedGamesData = null;
 let activeSubTab = 'dice'; // 'dice' | 'collection' | 'history'
 let selectedDiceCount = Number(localStorage.getItem('hifa_games_dice_count') || 1) === 2 ? 2 : 1;
+let diceSoundEnabled = localStorage.getItem('hifa_games_sound') !== 'false';
 let isRollingDice = false;
 
 // Estado de la última tarjeta revelada (o seleccionada para temporizador)
 let currentReveal = null; // { diceCount, diceValues, diceValue, rarity, rarityLabel, probabilities, pose, roll }
 let shouldAnimateReveal = false;
+let justLandedRarity = '';
 
 // Filtros de Colección
 let collectionRarityFilter = 'all'; // 'all' | 'common' | 'rare' | 'epic' | 'legendary'
@@ -48,6 +50,7 @@ function formatTimerClock(totalSec) {
 }
 
 function playGentleChime() {
+  if (!diceSoundEnabled) return;
   try {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtx) return;
@@ -70,19 +73,108 @@ function playGentleChime() {
   } catch (_) {}
 }
 
+function playDiceRollSound(diceCount = 1) {
+  if (!diceSoundEnabled) return;
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ac = new AudioCtx();
+    const taps = diceCount === 2 ? [0, 0.11, 0.21, 0.34, 0.46, 0.59] : [0, 0.13, 0.27, 0.43, 0.57];
+    taps.forEach((offset, idx) => {
+      const t = ac.currentTime + offset;
+      const osc = ac.createOscillator();
+      const gain = ac.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(340 + (idx % 3) * 90, t);
+      osc.frequency.exponentialRampToValueAtTime(110, t + 0.055);
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.exponentialRampToValueAtTime(0.11, t + 0.008);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.065);
+      osc.connect(gain);
+      gain.connect(ac.destination);
+      osc.start(t);
+      osc.stop(t + 0.07);
+    });
+  } catch (_) {}
+}
+
+function playRarityLandSound(rarity = 'common') {
+  if (!diceSoundEnabled) return;
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ac = new AudioCtx();
+    const chords = {
+      common: [392.0],
+      rare: [440.0, 554.37],
+      epic: [493.88, 622.25, 739.99],
+      legendary: [523.25, 659.25, 783.99, 1046.5]
+    };
+    const freqs = chords[rarity] || chords.common;
+    freqs.forEach((freq, i) => {
+      const t = ac.currentTime + i * 0.075;
+      const osc = ac.createOscillator();
+      const gain = ac.createGain();
+      osc.type = rarity === 'legendary' || rarity === 'epic' ? 'triangle' : 'sine';
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.exponentialRampToValueAtTime(0.08, t + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.42);
+      osc.connect(gain);
+      gain.connect(ac.destination);
+      osc.start(t);
+      osc.stop(t + 0.45);
+    });
+  } catch (_) {}
+}
+
+function renderFacePipsGridHtml(faceNum = 1) {
+  const activePips = {
+    1: [5],
+    2: [1, 9],
+    3: [1, 5, 9],
+    4: [1, 3, 7, 9],
+    5: [1, 3, 5, 7, 9],
+    6: [1, 3, 4, 6, 7, 9]
+  };
+  const set = new Set(activePips[faceNum] || [5]);
+  let cells = '';
+  for (let i = 1; i <= 9; i++) {
+    cells += `<span class="pip ${set.has(i) ? 'is-on' : ''} ${faceNum === 1 && i === 5 ? 'is-ace' : ''}"></span>`;
+  }
+  return cells;
+}
+
 function renderDiceFaceHtml(value = 6, idx = 0) {
   const face = Math.min(6, Math.max(1, Number(value) || 1));
   return `
-    <div class="dice-cube" data-die-idx="${idx}" data-face="${face}" aria-label="Dado ${idx + 1}: ${face}">
-      <span class="pip p1"></span>
-      <span class="pip p2"></span>
-      <span class="pip p3"></span>
-      <span class="pip p4"></span>
-      <span class="pip p5"></span>
-      <span class="pip p6"></span>
-      <span class="pip p7"></span>
-      <span class="pip p8"></span>
-      <span class="pip p9"></span>
+    <div class="dice-3d-wrap" data-die-idx="${idx}">
+      <div class="dice-impact-ring" aria-hidden="true"></div>
+      <div class="dice-sparkles" aria-hidden="true">
+        <span class="dice-spark" style="--angle:0deg;"></span>
+        <span class="dice-spark" style="--angle:36deg;"></span>
+        <span class="dice-spark" style="--angle:72deg;"></span>
+        <span class="dice-spark" style="--angle:108deg;"></span>
+        <span class="dice-spark" style="--angle:144deg;"></span>
+        <span class="dice-spark" style="--angle:180deg;"></span>
+        <span class="dice-spark" style="--angle:216deg;"></span>
+        <span class="dice-spark" style="--angle:252deg;"></span>
+        <span class="dice-spark" style="--angle:288deg;"></span>
+        <span class="dice-spark" style="--angle:324deg;"></span>
+      </div>
+      <div class="dice-3d-shadow" aria-hidden="true"></div>
+      <div class="dice-scene">
+        <div class="dice-stage-tilt">
+          <div class="dice-3d" data-die-idx="${idx}" data-face="${face}" role="img" aria-label="Dado ${idx + 1} en 3D mostrando ${face}">
+            <div class="dice-face face-1">${renderFacePipsGridHtml(1)}</div>
+            <div class="dice-face face-2">${renderFacePipsGridHtml(2)}</div>
+            <div class="dice-face face-3">${renderFacePipsGridHtml(3)}</div>
+            <div class="dice-face face-4">${renderFacePipsGridHtml(4)}</div>
+            <div class="dice-face face-5">${renderFacePipsGridHtml(5)}</div>
+            <div class="dice-face face-6">${renderFacePipsGridHtml(6)}</div>
+          </div>
+        </div>
+      </div>
     </div>
   `;
 }
@@ -295,16 +387,19 @@ function renderDicePanel(data) {
     <div class="games-dice-layout">
       <!-- Columna izquierda: Mesa de Dados + Selector + Probabilidades -->
       <section class="card games-dice-stage-card" style="margin:0;">
-        <div class="games-dice-mode-bar" role="group" aria-label="Cantidad de dados">
+        <div class="games-dice-mode-bar" role="group" aria-label="Cantidad de dados y sonido">
           <button type="button" class="btn btn-sm ${selectedDiceCount === 1 ? 'btn-primary' : ''}" data-action="games-set-dice-count" data-count="1" aria-pressed="${selectedDiceCount === 1}">
             <i class="fa-solid fa-dice-one" aria-hidden="true"></i> 1 Dado (1–6)
           </button>
           <button type="button" class="btn btn-sm ${selectedDiceCount === 2 ? 'btn-primary' : ''}" data-action="games-set-dice-count" data-count="2" aria-pressed="${selectedDiceCount === 2}">
             <i class="fa-solid fa-dice" aria-hidden="true"></i> 2 Dados (2–12)
           </button>
+          <button type="button" class="btn btn-sm" data-action="games-toggle-sound" aria-label="${diceSoundEnabled ? 'Silenciar efectos de sonido' : 'Activar efectos de sonido'}" title="${diceSoundEnabled ? 'Sonido activado' : 'Sonido silenciado'}" style="margin-left:auto;">
+            <i class="fa-solid ${diceSoundEnabled ? 'fa-volume-high' : 'fa-volume-xmark'}" aria-hidden="true"></i>
+          </button>
         </div>
 
-        <div id="games-dice-tray" class="games-dice-tray ${isRollingDice ? 'is-rolling' : ''}">
+        <div id="games-dice-tray" class="games-dice-tray ${isRollingDice ? 'is-rolling' : ''} ${justLandedRarity ? `just-landed tray-rarity-${escapeHtml(justLandedRarity)}` : ''}" data-action="games-roll-dice" title="Haz clic en el tablero para tirar" style="cursor:pointer;">
           ${diceValuesToShow.map((val, idx) => renderDiceFaceHtml(val, idx)).join('')}
         </div>
 
@@ -605,6 +700,7 @@ export async function renderGamesTab(container) {
   `;
 
   shouldAnimateReveal = false;
+  justLandedRarity = '';
 
   // Fallback light-dismiss en diálogo de detalle de pose
   const detailDialog = document.getElementById('dialog-pose-detail');
@@ -649,26 +745,26 @@ export default {
       localStorage.setItem('hifa_games_dice_count', String(nextCount));
       await ctx.refresh();
     },
+    'games-toggle-sound': async (ctx) => {
+      diceSoundEnabled = !diceSoundEnabled;
+      localStorage.setItem('hifa_games_sound', diceSoundEnabled ? 'true' : 'false');
+      await ctx.refresh();
+    },
     'games-roll-dice': async (ctx) => {
       if (isRollingDice) return;
       isRollingDice = true;
+      justLandedRarity = '';
       const rollBtn = document.getElementById('btn-roll-kamasutra-dice');
       const tray = document.getElementById('games-dice-tray');
       if (rollBtn) rollBtn.disabled = true;
-      if (tray) tray.classList.add('is-rolling');
+      if (tray) {
+        tray.classList.remove('just-landed', 'tray-rarity-common', 'tray-rarity-rare', 'tray-rarity-epic', 'tray-rarity-legendary');
+        tray.classList.add('is-rolling');
+      }
 
       const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      const minSpinPromise = reduced ? Promise.resolve() : new Promise(r => setTimeout(r, 700));
-
-      // Animar caras cambiantes mientras responde el backend
-      let shuffleTimer = null;
-      if (!reduced && tray) {
-        shuffleTimer = setInterval(() => {
-          tray.querySelectorAll('.dice-cube').forEach(cube => {
-            cube.setAttribute('data-face', String(Math.floor(Math.random() * 6) + 1));
-          });
-        }, 110);
-      }
+      if (!reduced) playDiceRollSound(selectedDiceCount);
+      const minSpinPromise = reduced ? Promise.resolve() : new Promise(r => setTimeout(r, 760));
 
       try {
         const [res] = await Promise.all([
@@ -697,13 +793,14 @@ export default {
           roll: res.roll
         };
         shouldAnimateReveal = !reduced;
+        justLandedRarity = reduced ? '' : res.rarity;
         resetTimerForPose(res.pose);
+        if (!reduced) playRarityLandSound(res.rarity);
 
         const diceLabel =
           res.diceCount === 2 ? `${res.diceValues.join(' + ')} = ${res.diceValue}` : `${res.diceValue}`;
         ctx.showStatus(`🎲 ${diceLabel} · ¡Salió ${res.pose?.name} (${res.rarityLabel})!`);
       } finally {
-        if (shuffleTimer) clearInterval(shuffleTimer);
         isRollingDice = false;
         await ctx.refresh();
       }
