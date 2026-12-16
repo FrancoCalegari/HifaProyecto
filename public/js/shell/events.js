@@ -70,6 +70,16 @@ function findFormHandler(form, ctx) {
     if (!handler) return;
 
     e.preventDefault();
+    if (form.dataset.submitting === '1') return;
+
+    form.dataset.submitting = '1';
+    form.setAttribute('aria-busy', 'true');
+    const submitButtons = Array.from(form.querySelectorAll('button[type="submit"], input[type="submit"]'));
+    const prevDisabled = submitButtons.map(btn => btn.disabled);
+    submitButtons.forEach(btn => {
+      btn.disabled = true;
+    });
+
     const fd = new FormData(form);
     const data = Object.fromEntries(fd.entries());
 
@@ -78,6 +88,12 @@ function findFormHandler(form, ctx) {
     } catch (err) {
       console.error('Error al procesar formulario:', err);
       ctx.showStatus(err.message, true);
+    } finally {
+      delete form.dataset.submitting;
+      form.removeAttribute('aria-busy');
+      submitButtons.forEach((btn, idx) => {
+        if (btn.isConnected) btn.disabled = prevDisabled[idx];
+      });
     }
   });
 

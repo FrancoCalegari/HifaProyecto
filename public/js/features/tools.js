@@ -51,6 +51,14 @@ let audioCtx = null;
 let editingOptions = [];
 let editingMode = 'edit'; // 'edit' | 'create'
 let bulkTextareaDirty = false;
+let isSavingRoulette = false;
+
+function createIdempotencyKey() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `roul-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
 
 function stopSpinAnimation() {
   if (animFrameId) {
@@ -1002,7 +1010,8 @@ export default {
     }
   },
   forms: {
-    'form-new-roulette': async (ctx, data) => {
+    'form-new-roulette': async (ctx, data, form) => {
+      if (isSavingRoulette) return;
       const name = String(data.name || '').trim();
       const rawOpts = String(data.options || '')
         .split(/[\n,]/)
@@ -1012,17 +1021,39 @@ export default {
         ctx.showStatus('Ingresa un nombre y al menos 2 opciones válidas.', true);
         return;
       }
+      isSavingRoulette = true;
+      const submitBtn = form?.querySelector('button[type="submit"]');
+      const prevHtml = submitBtn ? submitBtn.innerHTML : '';
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Guardando...';
+      }
       stopSpinAnimation();
-      const res = await api('/api/roulettes', {
-        method: 'POST',
-        body: { name, options: rawOpts }
-      });
-      activeRoulette = res.roulette || { id: res.id, name, options: rawOpts };
-      ctx.showStatus(`Ruleta "${name}" creada y cargada en pantalla.`);
-      await ctx.refresh();
+      try {
+        const res = await api('/api/roulettes', {
+          method: 'POST',
+          headers: { 'X-Idempotency-Key': createIdempotencyKey() },
+          body: { name, options: rawOpts }
+        });
+        activeRoulette = res.roulette || { id: res.id, name, options: rawOpts };
+        ctx.showStatus(
+          res.deduplicated
+            ? `La ruleta "${activeRoulette.name}" ya existía; se cargó en pantalla.`
+            : `Ruleta "${activeRoulette.name}" creada y cargada en pantalla.`
+        );
+        await ctx.refresh();
+      } finally {
+        isSavingRoulette = false;
+        if (submitBtn && submitBtn.isConnected) {
+          submitBtn.innerHTML = prevHtml;
+          submitBtn.disabled = false;
+        }
+      }
     },
     'form-config-roulette': async (ctx, data) => {
+      if (isSavingRoulette) return;
       const errEl = document.getElementById('roul-config-error');
+      const saveBtn = document.getElementById('btn-save-roulette-config');
       const name = String(data.name || '').trim();
       const validOpts = getValidEditingOptions({ commitPending: true });
 
@@ -1034,17 +1065,27 @@ export default {
         return;
       }
 
+      isSavingRoulette = true;
+      const prevHtml = saveBtn ? saveBtn.innerHTML : '';
+      if (saveBtn) {
+        saveBtn.disabled = true;
+        saveBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Guardando...';
+      }
+
       stopSpinAnimation();
       const id = Number(data.id);
       let savedRoulette = null;
+      let wasDeduplicated = false;
 
       try {
         if (editingMode === 'create' || !id) {
           const res = await api('/api/roulettes', {
             method: 'POST',
+            headers: { 'X-Idempotency-Key': createIdempotencyKey() },
             body: { name, options: validOpts }
           });
           savedRoulette = res.roulette || { id: res.id, name, options: validOpts };
+          wasDeduplicated = Boolean(res.deduplicated);
         } else {
           const res = await api(`/api/roulettes/${id}`, {
             method: 'PUT',
@@ -1058,12 +1099,22 @@ export default {
           errEl.style.display = 'block';
         }
         throw err;
+      } finally {
+        isSavingRoulette = false;
+        if (saveBtn && saveBtn.isConnected) {
+          saveBtn.innerHTML = prevHtml;
+          updateConfigValidationUi();
+        }
       }
 
       activeRoulette = savedRoulette;
       const dialog = document.getElementById('dialog-roulette-config');
       if (dialog?.open) dialog.close();
-      ctx.showStatus(`Ruleta "${savedRoulette.name}" actualizada y cargada en pantalla.`);
+      ctx.showStatus(
+        wasDeduplicated
+          ? `La ruleta "${savedRoulette.name}" ya existía; se cargó en pantalla.`
+          : `Ruleta "${savedRoulette.name}" actualizada y cargada en pantalla.`
+      );
       await ctx.refresh();
     }
   }

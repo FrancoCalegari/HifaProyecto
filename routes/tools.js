@@ -1,5 +1,50 @@
 const { safeJson } = require('../lib/helpers');
 
+const ROULETTE_IDEM_TTL_MS = 5 * 60 * 1000;
+const ROULETTE_RAPID_WINDOW_SECONDS = 15;
+const rouletteIdempotencyCache = new Map();
+const coupleRouletteLocks = new Map();
+
+function normalizeRouletteText(val) {
+  return String(val ?? '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
+}
+
+function normalizeRouletteOptionsSignature(options) {
+  return JSON.stringify((Array.isArray(options) ? options : []).map(normalizeRouletteText));
+}
+
+function pruneRouletteIdempotencyCache(now = Date.now()) {
+  if (rouletteIdempotencyCache.size <= 200) return;
+  for (const [k, entry] of rouletteIdempotencyCache.entries()) {
+    if (!entry || entry.expiresAt <= now) {
+      rouletteIdempotencyCache.delete(k);
+    }
+  }
+}
+
+async function withCoupleRouletteLock(coupleId, fn) {
+  const key = String(coupleId);
+  const prev = coupleRouletteLocks.get(key) || Promise.resolve();
+  let release;
+  const current = new Promise(resolve => {
+    release = resolve;
+  });
+  const chained = prev.then(() => current, () => current);
+  coupleRouletteLocks.set(key, chained);
+  await prev.catch(() => {});
+  try {
+    return await fn();
+  } finally {
+    release();
+    if (coupleRouletteLocks.get(key) === chained) {
+      coupleRouletteLocks.delete(key);
+    }
+  }
+}
+
 function parseRouletteOptions(raw) {
   return Array.isArray(raw)
     ? raw.map(s => String(s ?? '').trim()).filter(Boolean)
@@ -11,6 +56,7 @@ function parseRouletteOptions(raw) {
 
 function hydrateRoulette(row) {
   if (!row) return row;
+  if ('age_seconds' in row) delete row.age_seconds;
   row.options = safeJson(row.options_json, []);
   return row;
 }
@@ -98,13 +144,88 @@ module.exports = async function handle(c) {
     if (!name || options.length < 2) {
       return send(400, { error: 'Nombre y al menos 2 opciones son requeridos.' });
     }
-    const info = db
-      .prepare('INSERT INTO roulettes (couple_id, name, options_json) VALUES (?, ?, ?)')
-      .run(coupleId, name, JSON.stringify(options));
-    const created = hydrateRoulette(
-      db.prepare('SELECT * FROM roulettes WHERE id = ?').get(Number(info.lastInsertRowid))
-    );
-    return send(201, { id: created.id, roulette: created });
+
+    const rawIdemKey = req.headers?.['x-idempotency-key'] || body.idempotency_key || body.client_request_id || '';
+    const idemKey = String(rawIdemKey).trim().slice(0, 128);
+
+    return withCoupleRouletteLock(coupleId, async () => {
+      const now = Date.now();
+      pruneRouletteIdempotencyCache(now);
+
+      if (idemKey) {
+        const cached = rouletteIdempotencyCache.get(`${coupleId}:${idemKey}`);
+        if (cached && cached.expiresAt > now) {
+          const existingById = db
+            .prepare('SELECT * FROM roulettes WHERE id = ? AND couple_id = ?')
+            .get(cached.rouletteId, coupleId);
+          if (existingById) {
+            const hydrated = hydrateRoulette(existingById);
+            return send(200, { ok: true, deduplicated: true, reason: 'idempotency_key', id: hydrated.id, roulette: hydrated });
+          }
+        }
+      }
+
+      const normName = normalizeRouletteText(name);
+      const normOptsSig = normalizeRouletteOptionsSignature(options);
+      const existingRows = db
+        .prepare(
+          `SELECT *, CAST((julianday('now') - julianday(created_at)) * 86400 AS INTEGER) AS age_seconds
+           FROM roulettes
+           WHERE couple_id = ?
+           ORDER BY id DESC`
+        )
+        .all(coupleId);
+
+      // 1) Evitar duplicados exactos (mismo nombre normalizado y mismas opciones normalizadas)
+      const exactMatch = existingRows.find(row => {
+        if (normalizeRouletteText(row.name) !== normName) return false;
+        const rowOpts = safeJson(row.options_json, []);
+        return normalizeRouletteOptionsSignature(rowOpts) === normOptsSig;
+      });
+      if (exactMatch) {
+        const hydrated = hydrateRoulette(exactMatch);
+        if (idemKey) {
+          rouletteIdempotencyCache.set(`${coupleId}:${idemKey}`, {
+            rouletteId: hydrated.id,
+            expiresAt: now + ROULETTE_IDEM_TTL_MS
+          });
+        }
+        return send(200, { ok: true, deduplicated: true, reason: 'duplicate_roulette', id: hydrated.id, roulette: hydrated });
+      }
+
+      // 2) Proteger contra múltiples clics rápidos seguidos en mismo nombre dentro de la ventana temporal
+      const rapidNameMatch = existingRows.find(
+        row =>
+          normalizeRouletteText(row.name) === normName &&
+          row.age_seconds !== null &&
+          row.age_seconds >= -2 &&
+          row.age_seconds <= ROULETTE_RAPID_WINDOW_SECONDS
+      );
+      if (rapidNameMatch) {
+        const hydrated = hydrateRoulette(rapidNameMatch);
+        if (idemKey) {
+          rouletteIdempotencyCache.set(`${coupleId}:${idemKey}`, {
+            rouletteId: hydrated.id,
+            expiresAt: now + ROULETTE_IDEM_TTL_MS
+          });
+        }
+        return send(200, { ok: true, deduplicated: true, reason: 'recent_duplicate_name', id: hydrated.id, roulette: hydrated });
+      }
+
+      const info = db
+        .prepare('INSERT INTO roulettes (couple_id, name, options_json) VALUES (?, ?, ?)')
+        .run(coupleId, name, JSON.stringify(options));
+      const created = hydrateRoulette(
+        db.prepare('SELECT * FROM roulettes WHERE id = ? AND couple_id = ?').get(Number(info.lastInsertRowid), coupleId)
+      );
+      if (idemKey && created?.id) {
+        rouletteIdempotencyCache.set(`${coupleId}:${idemKey}`, {
+          rouletteId: created.id,
+          expiresAt: now + ROULETTE_IDEM_TTL_MS
+        });
+      }
+      return send(201, { id: created.id, roulette: created });
+    });
   }
 
   const roulMatch = apiPath.match(/^\/api\/roulettes\/(\d+)$/);

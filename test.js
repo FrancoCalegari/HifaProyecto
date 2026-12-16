@@ -592,6 +592,67 @@ async function runTests() {
     assert.ok(roulCreate.roulette);
     assert.equal(roulCreate.roulette.options.length, 3);
 
+    // Anti-duplicación: doble envío idéntico (con espacios/mayúsculas) devuelve la existente sin duplicar
+    const roulDupExact = await req('/api/roulettes', 'POST', {
+      name: '  ¿A QUiÉN le toca lavar los platos?  ',
+      options: ['franco', 'Daniela', 'los dos juntos']
+    }, u1.token);
+    assert.equal(roulDupExact.deduplicated, true);
+    assert.equal(roulDupExact.id, roulCreate.id);
+
+    // Anti-duplicación: ráfaga concurrente (ej. usuario presiona guardar varias veces con la app trabada)
+    const burstPayloads = Array.from({ length: 5 }, (_, i) =>
+      req(
+        i % 2 === 0 ? '/api/roulettes' : '/api/v1/roulettes',
+        'POST',
+        {
+          name: 'Ruleta Ráfaga Anti-Duplicado',
+          options: ['Opción A', 'Opción B', 'Opción C']
+        },
+        u1.token
+      )
+    );
+    const burstResults = await Promise.all(burstPayloads);
+    const burstIds = new Set(burstResults.map(r => r.id));
+    assert.equal(burstIds.size, 1, 'Concurrent duplicate POST /api/roulettes must only create 1 roulette');
+    const burstId = burstResults[0].id;
+
+    // Anti-duplicación con X-Idempotency-Key explícita
+    const idemRes1 = await fetch(`${baseUrl}/api/v1/roulettes`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${u1.token}`,
+        'X-Idempotency-Key': 'android-double-tap-key-1'
+      },
+      body: JSON.stringify({
+        name: 'Ruleta Idempotente Móvil',
+        options: ['Cine', 'Teatro']
+      })
+    });
+    assert.equal(idemRes1.status, 201);
+    const idemJson1 = await idemRes1.json();
+
+    const idemRes2 = await fetch(`${baseUrl}/api/v1/roulettes`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${u1.token}`,
+        'X-Idempotency-Key': 'android-double-tap-key-1'
+      },
+      body: JSON.stringify({
+        name: 'Ruleta Idempotente Móvil',
+        options: ['Cine', 'Teatro']
+      })
+    });
+    assert.equal(idemRes2.status, 200);
+    const idemJson2 = await idemRes2.json();
+    assert.equal(idemJson2.deduplicated, true);
+    assert.equal(idemJson2.id, idemJson1.id);
+
+    await req(`/api/roulettes/${burstId}`, 'DELETE', null, u1.token);
+    await req(`/api/roulettes/${idemJson1.id}`, 'DELETE', null, u1.token);
+
     const roulUpdate = await req(`/api/roulettes/${roulCreate.id}`, 'PUT', {
       name: '¿Quién lava hoy?',
       options: ['Franco, con música', 'Daniela', 'Piedra papel o tijera', 'Turnarse']
