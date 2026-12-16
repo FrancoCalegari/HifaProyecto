@@ -108,12 +108,12 @@ module.exports = async function handle(c) {
   }
 
   const roulMatch = apiPath.match(/^\/api\/roulettes\/(\d+)$/);
-  if (roulMatch && req.method === 'PUT') {
+  if (roulMatch && (req.method === 'PUT' || req.method === 'PATCH')) {
     const id = Number(roulMatch[1]);
     const existing = db.prepare('SELECT * FROM roulettes WHERE id = ? AND couple_id = ?').get(id, coupleId);
     if (!existing) return send(404, { error: 'Ruleta no encontrada.' });
     const body = await c.body();
-    const name = body.name !== undefined ? String(body.name).trim() : existing.name;
+    const name = body.name !== undefined ? String(body.name ?? '').trim() : existing.name;
     const options = body.options !== undefined ? parseRouletteOptions(body.options) : safeJson(existing.options_json, []);
     if (!name || options.length < 2) {
       return send(400, { error: 'Nombre y al menos 2 opciones son requeridos.' });
@@ -124,8 +124,10 @@ module.exports = async function handle(c) {
       id,
       coupleId
     );
-    const updated = hydrateRoulette(db.prepare('SELECT * FROM roulettes WHERE id = ?').get(id));
-    return send(200, { ok: true, roulette: updated });
+    const updated = hydrateRoulette(
+      db.prepare('SELECT * FROM roulettes WHERE id = ? AND couple_id = ?').get(id, coupleId)
+    );
+    return send(200, { ok: true, id: updated.id, roulette: updated });
   }
 
   if (roulMatch && req.method === 'DELETE') {

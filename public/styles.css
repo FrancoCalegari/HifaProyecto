@@ -698,6 +698,7 @@ tbody th {
   display: flex;
   align-items: center;
   gap: 0.45rem;
+  flex-shrink: 0;
 }
 
 .roulette-option-idx {
@@ -748,9 +749,21 @@ tbody th {
   color: var(--muted);
 }
 
-@media (max-width: 440px) {
+@media (max-width: 480px) {
   .roulette-wrapper {
     width: min(290px, 84vw);
+  }
+
+  .roulette-option-row {
+    flex-wrap: wrap;
+  }
+
+  .roulette-option-row .roul-opt-input {
+    flex: 1 1 min(180px, 100%);
+  }
+
+  .roulette-option-controls {
+    margin-left: auto;
   }
 }
 

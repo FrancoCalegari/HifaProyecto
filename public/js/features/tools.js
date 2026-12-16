@@ -50,6 +50,7 @@ let audioCtx = null;
 // Estado temporal del modal de edición de opciones
 let editingOptions = [];
 let editingMode = 'edit'; // 'edit' | 'create'
+let bulkTextareaDirty = false;
 
 function stopSpinAnimation() {
   if (animFrameId) {
@@ -403,8 +404,55 @@ function attachLightDismissFallback(dialog) {
   });
 }
 
-function getValidEditingOptions() {
-  return editingOptions.map(s => String(s ?? '').trim()).filter(Boolean);
+function parseOptionList(raw) {
+  return String(raw || '')
+    .split(/[\n,]/)
+    .map(s => s.trim())
+    .filter(Boolean);
+}
+
+function syncEditingOptionsFromDom({ commitPending = false } = {}) {
+  const listEl = document.getElementById('roul-options-editor-list');
+  if (listEl) {
+    const inputs = listEl.querySelectorAll('.roul-opt-input');
+    if (inputs.length > 0) {
+      editingOptions = Array.from(inputs).map(inp => inp.value);
+    }
+  }
+
+  let next = [...editingOptions];
+
+  if (bulkTextareaDirty) {
+    const bulkEl = document.getElementById('roul-bulk-textarea');
+    const parsedBulk = parseOptionList(bulkEl?.value || '');
+    if (commitPending) {
+      if (parsedBulk.length > 0) {
+        editingOptions = parsedBulk;
+        next = [...editingOptions];
+      }
+      bulkTextareaDirty = false;
+    } else if (parsedBulk.length > 0) {
+      next = parsedBulk;
+    }
+  }
+
+  const newOptInput = document.getElementById('roul-new-opt-input');
+  const pendingNew = String(newOptInput?.value || '').trim();
+  if (pendingNew) {
+    if (commitPending) {
+      editingOptions.push(pendingNew);
+      next.push(pendingNew);
+      if (newOptInput) newOptInput.value = '';
+    } else {
+      next.push(pendingNew);
+    }
+  }
+
+  return next.map(s => String(s ?? '').trim()).filter(Boolean);
+}
+
+function getValidEditingOptions(options = undefined) {
+  return syncEditingOptionsFromDom(options);
 }
 
 function updateConfigValidationUi() {
@@ -432,12 +480,16 @@ function updateConfigValidationUi() {
   }
 }
 
-function renderEditingOptionsList() {
+function renderEditingOptionsList({ focusIdx = null } = {}) {
   const listEl = document.getElementById('roul-options-editor-list');
   if (!listEl) return;
 
+  const prevScrollTop = listEl.scrollTop;
+
   if (editingOptions.length === 0) {
     listEl.innerHTML = '<p class="text-muted" style="margin:0.25rem 0; font-size:0.85rem;">Sin opciones aún. Agrega al menos 2 opciones abajo.</p>';
+    const bulkInput = document.getElementById('roul-bulk-textarea');
+    if (bulkInput && !bulkTextareaDirty) bulkInput.value = '';
     updateConfigValidationUi();
     return;
   }
@@ -470,11 +522,17 @@ function renderEditingOptionsList() {
     )
     .join('');
 
+  listEl.scrollTop = prevScrollTop;
+
   listEl.querySelectorAll('.roul-opt-input').forEach(input => {
     input.addEventListener('input', () => {
       const idx = Number(input.dataset.optIdx);
       if (Number.isInteger(idx) && idx >= 0 && idx < editingOptions.length) {
         editingOptions[idx] = input.value;
+        const bulkInput = document.getElementById('roul-bulk-textarea');
+        if (bulkInput && !bulkTextareaDirty) {
+          bulkInput.value = editingOptions.join('\n');
+        }
         updateConfigValidationUi();
       }
     });
@@ -486,11 +544,22 @@ function renderEditingOptionsList() {
     });
   });
 
+  const bulkInput = document.getElementById('roul-bulk-textarea');
+  if (bulkInput && !bulkTextareaDirty) {
+    bulkInput.value = editingOptions.join('\n');
+  }
+
+  if (focusIdx !== null && Number.isInteger(focusIdx) && focusIdx >= 0) {
+    const targetInput = listEl.querySelector(`.roul-opt-input[data-opt-idx="${focusIdx}"]`);
+    targetInput?.focus();
+  }
+
   updateConfigValidationUi();
 }
 
 function populateConfigDialogForTarget(target, mode = 'edit') {
   editingMode = mode;
+  bulkTextareaDirty = false;
   const titleEl = document.getElementById('roul-config-title');
   const selectField = document.getElementById('roul-config-select-field');
   const selectEl = document.getElementById('roul-config-select');
@@ -756,11 +825,20 @@ async function renderToolsTab(container, ctx) {
     updateConfigValidationUi();
   });
 
-  document.getElementById('roul-new-opt-input')?.addEventListener('keydown', e => {
+  const newOptInput = document.getElementById('roul-new-opt-input');
+  newOptInput?.addEventListener('input', () => {
+    updateConfigValidationUi();
+  });
+  newOptInput?.addEventListener('keydown', e => {
     if (e.key === 'Enter') {
       e.preventDefault();
       addPendingOptionFromInput();
     }
+  });
+
+  document.getElementById('roul-bulk-textarea')?.addEventListener('input', () => {
+    bulkTextareaDirty = true;
+    updateConfigValidationUi();
   });
 
   const selectEl = document.getElementById('roul-config-select');
@@ -776,14 +854,17 @@ async function renderToolsTab(container, ctx) {
 function addPendingOptionFromInput() {
   const input = document.getElementById('roul-new-opt-input');
   if (!input) return;
-  const value = input.value.trim();
-  if (!value) {
+  const parsed = parseOptionList(input.value);
+  if (parsed.length === 0) {
     input.focus();
     return;
   }
-  editingOptions.push(value);
+  bulkTextareaDirty = false;
+  editingOptions.push(...parsed);
   input.value = '';
   renderEditingOptionsList();
+  const listEl = document.getElementById('roul-options-editor-list');
+  if (listEl) listEl.scrollTop = listEl.scrollHeight;
   input.focus();
 }
 
@@ -845,8 +926,10 @@ export default {
     'remove-roul-option': (_ctx, el) => {
       const idx = Number(el.dataset.idx);
       if (!Number.isInteger(idx) || idx < 0 || idx >= editingOptions.length) return;
+      bulkTextareaDirty = false;
       editingOptions.splice(idx, 1);
-      renderEditingOptionsList();
+      const nextFocus = Math.min(idx, editingOptions.length - 1);
+      renderEditingOptionsList({ focusIdx: nextFocus >= 0 ? nextFocus : null });
     },
     'move-roul-option': (_ctx, el) => {
       const idx = Number(el.dataset.idx);
@@ -860,18 +943,17 @@ export default {
       ) {
         return;
       }
+      bulkTextareaDirty = false;
       const [item] = editingOptions.splice(idx, 1);
       editingOptions.splice(nextIdx, 0, item);
-      renderEditingOptionsList();
+      renderEditingOptionsList({ focusIdx: nextIdx });
     },
     'apply-bulk-roul-options': () => {
       const bulkEl = document.getElementById('roul-bulk-textarea');
       if (!bulkEl) return;
-      const parsed = String(bulkEl.value || '')
-        .split(/[\n,]/)
-        .map(s => s.trim())
-        .filter(Boolean);
+      const parsed = parseOptionList(bulkEl.value);
       if (parsed.length === 0) return;
+      bulkTextareaDirty = false;
       editingOptions = parsed;
       renderEditingOptionsList();
       const details = document.getElementById('roul-bulk-details');
@@ -942,7 +1024,7 @@ export default {
     'form-config-roulette': async (ctx, data) => {
       const errEl = document.getElementById('roul-config-error');
       const name = String(data.name || '').trim();
-      const validOpts = getValidEditingOptions();
+      const validOpts = getValidEditingOptions({ commitPending: true });
 
       if (!name || validOpts.length < 2) {
         if (errEl) {

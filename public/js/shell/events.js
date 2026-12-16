@@ -39,10 +39,11 @@ export function initEvents(ctx) {
 function findFormHandler(form, ctx) {
   const current = getCurrentFeature();
   const candidates = current ? [current, ...(ctx.features || []).filter(f => f !== current)] : ctx.features || [];
+  const formId = form.getAttribute('id') || '';
 
   for (const feature of candidates) {
     if (!feature?.forms) continue;
-    if (form.id && feature.forms[form.id]) return feature.forms[form.id];
+    if (formId && feature.forms[formId]) return feature.forms[formId];
     for (const cls of form.classList) {
       if (feature.forms[cls]) return feature.forms[cls];
     }
@@ -54,11 +55,13 @@ function findFormHandler(form, ctx) {
   document.addEventListener('submit', async e => {
     const form = e.target.closest('form') || e.target;
     if (!form || form.tagName !== 'FORM') return;
+    // Usar getAttribute('id') porque controles hijos como <input name="id"> sombrean form.id en DOM
+    const formId = form.getAttribute('id') || '';
     if (
-      form.id === 'form-login' ||
-      form.id === 'form-register' ||
-      form.id === 'form-setup' ||
-      (form.id && form.id.startsWith('form-admin-'))
+      formId === 'form-login' ||
+      formId === 'form-register' ||
+      formId === 'form-setup' ||
+      formId.startsWith('form-admin-')
     ) {
       return;
     }
